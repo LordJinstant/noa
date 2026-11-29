@@ -1438,7 +1438,19 @@
 
     /* ================= LIVE CLASS PLUS · dock, panel, chat, reactions ================= */
     #liveClassShell{--lc-bg:#0b1220;--lc-glass:rgba(15,23,42,.82);--lc-line:rgba(148,163,184,.18);--lc-brand:#19A975;--lc-brand2:#34d399}
-    #liveClassShell:fullscreen{overflow:auto;background:#0f172a}
+    /* Full screen: the class box fits the display exactly (no scrolling), so file zoom / swipe / board work normally */
+    #liveClassShell.lc-fs{box-sizing:border-box;display:flex;flex-direction:column;width:100vw;height:100vh;height:100dvh;overflow:hidden;border-radius:0;background:#0f172a}
+    #liveClassShell.lc-fs.lc-live{padding-bottom:84px}
+    #liveClassShell.lc-fs #classToolbar{flex:0 0 auto}
+    #liveClassShell.lc-fs *,#liveClassShell.lc-fs *::before{box-sizing:border-box}
+    #liveClassShell.lc-fs #classMobileCol{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+    #liveClassShell.lc-fs #stageWrap{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:8px;padding:8px;overflow:hidden}
+    #liveClassShell.lc-fs #stageWrap > *{margin-top:0}
+    #liveClassShell.lc-fs #mainStage{aspect-ratio:auto;flex:1 1 auto;min-height:0;width:100%}
+    #liveClassShell.lc-fs #hostPeerRow{flex:0 0 auto;display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;max-height:92px;padding-right:0}
+    #liveClassShell.lc-fs #hostPeerRow .peer-slot{flex:0 0 150px;width:150px;height:84px;aspect-ratio:auto}
+    #liveClassShell.lc-fs #participantsWrap{display:none}
+    .lc-fsback{position:fixed;left:50%;bottom:104px;transform:translateX(-50%);z-index:99998;padding:12px 18px;border-radius:999px;background:#19A975;color:#fff;font:700 13px system-ui,sans-serif;box-shadow:0 14px 40px rgba(0,0,0,.5);border:0;cursor:pointer}
     #liveClassShell.lc-live{padding-bottom:96px}
     #classToolbar.lc-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 16px;
       background:linear-gradient(180deg,rgba(25,169,117,.10),rgba(15,23,42,0));border-bottom:1px solid var(--lc-line)}
@@ -1920,6 +1932,15 @@
                     <i class="fas fa-download mr-1"></i> Download sample CSV
                   </a>
                   <input type="file" id="staffStudentCsv" accept=".csv,text/csv" class="hidden" onchange="uploadStaffStudentsCsv(event)" />
+                  <div id="coStaffSection" class="hidden pt-3 mt-1 border-t border-slate-100 space-y-2">
+                    <button type="button" id="coStaffAddBtn" onclick="CoStaffUI.openAdd()" class="w-full px-4 py-3 rounded-xl border-2 border-dashed border-[#19A975] text-[#158a5f] text-sm font-semibold hover:bg-emerald-50">
+                      <i class="fas fa-user-tie mr-1"></i> Add Co-staff
+                    </button>
+                    <div id="coStaffPanel" class="hidden space-y-2">
+                      <p class="text-xs font-semibold text-slate-500 uppercase tracking-wide">Your co-staff <span id="coStaffCount" class="ml-1 normal-case bg-slate-100 rounded-full px-2 py-0.5"></span></p>
+                      <div id="coStaffList" class="space-y-2"></div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2559,7 +2580,7 @@ function applySidebarUserUI() {
   const sideRole = document.getElementById('sideRole');
   if (welcome) welcome.textContent = (user.name || 'Champion').split(' ')[0];
   if (sideName) sideName.textContent = user.name || 'Student';
-  if (sideRole) sideRole.textContent = (user.role || 'student').replace('_', ' ');
+  if (sideRole) sideRole.textContent = user.isCoStaff ? 'co-staff' : (user.role || 'student').replace('_', ' ');
   const av = document.getElementById('avatarCircle');
   if (!av) return;
   const src = user.image || user.avatar || '';
@@ -7066,6 +7087,9 @@ function toggleBoardBackground() {
   }
 }
 
+/** How long a finger/pen must rest on the board before it switches from drawing to scrolling */
+const BOARD_HOLD_TO_SCROLL_MS = 1200;
+
 function initWhiteboard() {
   const canvas = boardCanvas();
   if (!canvas || canvas.dataset.ready === '1') return;
@@ -7085,7 +7109,7 @@ function initWhiteboard() {
     clearHold();
     panMode = false;
     panStart = null;
-    // Long-press 2s on board → pan/scroll mode
+    // Hold 1.2s on the board → pan/scroll mode
     holdTimer = setTimeout(function () {
       panMode = true;
       drawing = false;
@@ -7098,7 +7122,7 @@ function initWhiteboard() {
         };
       }
       canvas.style.cursor = 'grab';
-    }, 2000);
+    }, BOARD_HOLD_TO_SCROLL_MS);
     if (!canDrawBoard) {
       // Students request board-draw permission once, then host grants
       if (!isClassHost && !myClassPerms.board) {
@@ -7661,16 +7685,29 @@ function initFileViewerChrome() {
     e.preventDefault();
     fileSetZoom(fileView.zoom * (e.deltaY < 0 ? 1.12 : 0.9));
   }, { passive: false });
-  // Swipe left/right to turn PDF pages
-  let tx = 0, ty = 0;
-  wrap.addEventListener('touchstart', (e) => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, { passive: true });
+  // Swipe left/right to turn PDF pages - deliberately NOT sensitive:
+  //  * the swipe must be long (>= 110px or 28% of the width) and clearly horizontal
+  //  * if the page is zoomed, the first swipe only moves to the page's edge; a SECOND swipe from that edge turns the page
+  //  * pinch gestures never turn pages, and there is a short cooldown between turns
+  let tx = 0, ty = 0, tl = 0, atLeft = true, atRight = true, multi = false, lastTurn = 0;
+  wrap.addEventListener('touchstart', (e) => {
+    if (e.touches.length > 1) { multi = true; return; }
+    multi = false;
+    tx = e.touches[0].clientX; ty = e.touches[0].clientY; tl = wrap.scrollLeft;
+    const maxL = wrap.scrollWidth - wrap.clientWidth;
+    atLeft = wrap.scrollLeft <= 2; atRight = wrap.scrollLeft >= maxL - 2;
+  }, { passive: true });
   wrap.addEventListener('touchend', (e) => {
-    if (fileView.kind !== 'pdf') return;
+    if (multi) { if (!e.touches.length) multi = false; return; }
+    if (fileView.kind !== 'pdf' || !e.changedTouches.length) return;
     const dx = e.changedTouches[0].clientX - tx;
     const dy = e.changedTouches[0].clientY - ty;
-    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-      if (dx < 0) fileNextPage(); else filePrevPage();
-    }
+    const panned = Math.abs(wrap.scrollLeft - tl) > 3;            // this swipe moved the page => it only travelled to the edge
+    const need = Math.max(110, wrap.clientWidth * 0.28);
+    if (Math.abs(dx) < need || Math.abs(dx) < Math.abs(dy) * 2 || panned) return;
+    if (Date.now() - lastTurn < 700) return;
+    if (dx < 0 && atRight) { lastTurn = Date.now(); fileNextPage(); }
+    else if (dx > 0 && atLeft) { lastTurn = Date.now(); filePrevPage(); }
   }, { passive: true });
   // Double-tap / double-click: show writeup (4s) + scroll tip (5s), then fade
   let lastTap = 0;
@@ -8429,6 +8466,7 @@ function initStaffPlatformUi() {
   // Prefer staff-only visibility of add tools for pure staff; admins can also add globally if needed
   if (bar && (isStaff || r === 'admin' || r === 'super_admin')) bar.classList.remove('hidden');
   if (hint) hint.classList.toggle('hidden', !isStaff);
+  try { if (window.CoStaffUI) CoStaffUI.init(); } catch (e) {}
 }
 
 function openAddStudentModal() {
@@ -10585,6 +10623,59 @@ document.addEventListener('DOMContentLoaded', () => {
   </div>
 </div>
 
+<!-- ================= CO-STAFF: modal + team panel markup ================= -->
+<div id="coStaffModal" class="hidden fixed inset-0 z-[650] bg-black/60 flex items-center justify-center p-4" onclick="if(event.target===this)CoStaffUI.closeModal()">
+  <div class="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl max-h-[92vh] overflow-y-auto">
+    <div id="csFormView">
+      <h3 id="csTitle" class="text-xl font-bold mb-1">Add co-staff</h3>
+      <p id="csSub" class="text-sm text-slate-500 mb-4">A co-staff logs in with the username and password you set here (Staff / Admin login). They can only take part in class activities: they cannot add students or staff.</p>
+      <form id="coStaffForm" onsubmit="CoStaffUI.submit(event)" class="space-y-3" autocomplete="off">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label class="block"><span class="text-[11px] font-semibold text-slate-500">Full name *</span>
+            <input id="cs_name" required maxlength="80" placeholder="e.g. Amaka Obi" oninput="CoStaffUI.suggestUsername()" class="mt-1 w-full px-4 py-2.5 rounded-xl border border-slate-200" /></label>
+          <label class="block"><span class="text-[11px] font-semibold text-slate-500">Phone number *</span>
+            <input id="cs_phone" required inputmode="tel" maxlength="30" placeholder="08012345678" class="mt-1 w-full px-4 py-2.5 rounded-xl border border-slate-200" /></label>
+        </div>
+        <label id="cs_emailWrap" class="block"><span class="text-[11px] font-semibold text-slate-500">Email *</span>
+          <input id="cs_email" type="email" maxlength="120" placeholder="name@example.com" class="mt-1 w-full px-4 py-2.5 rounded-xl border border-slate-200" /></label>
+        <label class="block"><span class="text-[11px] font-semibold text-slate-500">Subjects they will teach * <span class="font-normal">(separate with commas)</span></span>
+          <input id="cs_subjects" required placeholder="Mathematics, Physics" class="mt-1 w-full px-4 py-2.5 rounded-xl border border-slate-200" /></label>
+        <div id="cs_credWrap" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label class="block"><span class="text-[11px] font-semibold text-slate-500">Username * <span class="font-normal">(for login)</span></span>
+            <input id="cs_username" maxlength="30" autocomplete="off" placeholder="amaka.obi" class="mt-1 w-full px-4 py-2.5 rounded-xl border border-slate-200" /></label>
+          <label class="block"><span class="text-[11px] font-semibold text-slate-500">Password * <span class="font-normal">(min 6)</span></span>
+            <div class="mt-1 flex gap-2">
+              <input id="cs_password" type="text" maxlength="60" autocomplete="new-password" placeholder="Password" class="min-w-0 flex-1 px-4 py-2.5 rounded-xl border border-slate-200 font-mono text-sm" />
+              <button type="button" onclick="CoStaffUI.genPassword()" class="px-3 rounded-xl border border-slate-200 text-xs font-semibold hover:bg-slate-50" title="Generate a strong password"><i class="fas fa-dice"></i></button>
+            </div></label>
+        </div>
+        <p id="cs_editPw" class="hidden text-[11px] text-slate-500">Leave the password empty to keep the current one. To reset it, type a new password.</p>
+        <label class="block"><span class="text-[11px] font-semibold text-slate-500">Short bio <span class="font-normal">(optional)</span></span>
+          <textarea id="cs_bio" rows="2" maxlength="600" class="mt-1 w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm"></textarea></label>
+        <p id="csStatus" class="text-sm"></p>
+        <div class="flex gap-2 pt-1">
+          <button type="button" onclick="CoStaffUI.closeModal()" class="flex-1 py-2.5 rounded-xl border text-sm font-semibold">Cancel</button>
+          <button id="csSubmit" type="submit" class="flex-1 py-2.5 rounded-xl bg-[#19A975] text-white text-sm font-semibold">Add co-staff</button>
+        </div>
+      </form>
+    </div>
+    <div id="csDoneView" class="hidden text-center">
+      <div class="w-14 h-14 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-2xl mb-3"><i class="fas fa-check"></i></div>
+      <h3 class="text-xl font-bold mb-1">Co-staff added</h3>
+      <p class="text-sm text-slate-500 mb-4">Share these login details. The password is not shown again.</p>
+      <div class="text-left rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-2 text-sm">
+        <p><span class="text-slate-400 text-xs block">Name</span><b id="csDoneName"></b></p>
+        <p><span class="text-slate-400 text-xs block">Username</span><b id="csDoneUser" class="font-mono"></b></p>
+        <p><span class="text-slate-400 text-xs block">Password</span><b id="csDonePass" class="font-mono"></b></p>
+      </div>
+      <div class="flex gap-2 mt-4">
+        <button type="button" onclick="CoStaffUI.copyCreds()" class="flex-1 py-2.5 rounded-xl border text-sm font-semibold"><i class="fas fa-copy mr-1"></i>Copy details</button>
+        <button type="button" onclick="CoStaffUI.closeModal()" class="flex-1 py-2.5 rounded-xl bg-[#19A975] text-white text-sm font-semibold">Done</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="addStudentModal" class="hidden fixed inset-0 z-[640] bg-black/60 flex items-center justify-center p-4">
   <div class="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
     <h3 class="text-xl font-bold mb-1">Add student to your platform</h3>
@@ -11394,6 +11485,254 @@ window.SfuHybrid = (function () {
     setBadge('', 'off');
   }
   return { start, stop, gate, replaceVideoTrack, get state() { return state; } };
+})();
+</script>
+
+<script id="coStaffUI">
+/* ===================== CO-STAFF (staff team) =====================
+   A staff member can add co-staff under them. They keep full control over their co-staff and their co-staff's students.
+   A co-staff is limited to class activities (no adding students, no adding staff, no managing anyone). */
+window.CoStaffUI = (function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let team = [], mode = 'add', editId = null, ready = false, lastCreds = null, open = {};
+
+  async function api(path, opt) {
+    const o = opt || {};
+    const r = await fetch(path, Object.assign({}, o, { headers: Object.assign({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, o.headers || {}) }));
+    const j = await r.json().catch(function () { return {}; });
+    if (!r.ok) throw new Error(j.msg || 'Something went wrong');
+    return j;
+  }
+  const roleIsStaff = () => String((user && user.role) || '').toLowerCase() === 'staff';
+
+  async function init() {
+    if (!roleIsStaff() || !token) return;
+    try {
+      const ctx = await api('/api/staff/me/context');
+      user.isCoStaff = !!ctx.isCoStaff;
+      try { localStorage.setItem('user', JSON.stringify(user)); } catch (e) {}
+      try { applySidebarUserUI(); } catch (e) {}
+      apply(ctx);
+      if (!ctx.isCoStaff) refresh();
+      ready = true;
+    } catch (e) { console.warn('co-staff init', e.message); }
+  }
+  function apply(ctx) {
+    const bar = $('staffAddStudentBar');
+    const hint = $('staffPlatformHint');
+    if (ctx.isCoStaff) {
+      // Co-staff are limited: no add student / CSV / co-staff tools at all
+      if (bar) bar.classList.add('hidden');
+      if (hint) hint.classList.add('hidden');
+    } else {
+      const sec = $('coStaffSection'); if (sec) sec.classList.remove('hidden');
+    }
+  }
+
+  async function refresh() {
+    try {
+      const j = await api('/api/staff/costaffs');
+      team = j.costaffs || [];
+      render();
+    } catch (e) { console.warn('co-staff list', e.message); }
+  }
+
+  function chip(t, cls) { return '<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ' + cls + '">' + t + '</span>'; }
+  function render() {
+    const panel = $('coStaffPanel'), list = $('coStaffList'), cnt = $('coStaffCount');
+    if (!panel || !list) return;
+    panel.classList.toggle('hidden', team.length === 0);
+    if (cnt) cnt.textContent = team.length;
+    list.innerHTML = team.map(function (c) {
+      const subj = (c.subjects || []).slice(0, 3).join(' · ') || 'No subjects yet';
+      const av = c.image ? '<img src="' + esc(c.image) + '" class="w-full h-full object-cover" alt="">' : esc((c.name || '?').charAt(0).toUpperCase());
+      return '<div class="rounded-2xl border border-slate-200 bg-white overflow-hidden">' +
+        '<div class="flex items-center gap-3 p-3">' +
+          '<div class="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 font-bold flex items-center justify-center overflow-hidden shrink-0">' + av + '</div>' +
+          '<div class="min-w-0 flex-1"><p class="font-semibold text-sm truncate">' + esc(c.name) + ' ' + (c.disabled ? chip('Disabled', 'bg-red-100 text-red-600') : chip('Co-staff', 'bg-emerald-100 text-emerald-700')) + '</p>' +
+          '<p class="text-xs text-slate-500 truncate">@' + esc(c.username) + ' · ' + esc(subj) + '</p>' +
+          '<p class="text-[11px] text-slate-400">' + c.studentCount + ' student' + (c.studentCount === 1 ? '' : 's') + '</p></div></div>' +
+        '<div class="flex flex-wrap gap-1.5 px-3 pb-3">' +
+          '<button type="button" onclick="CoStaffUI.toggleStudents(' + c.id + ')" class="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-semibold hover:bg-slate-200"><i class="fas fa-users mr-1"></i>Students</button>' +
+          '<button type="button" onclick="CoStaffUI.openEdit(' + c.id + ')" class="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-semibold hover:bg-slate-200"><i class="fas fa-pen mr-1"></i>Edit / reset password</button>' +
+          '<button type="button" onclick="CoStaffUI.toggleDisabled(' + c.id + ',' + (c.disabled ? 'false' : 'true') + ')" class="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-semibold hover:bg-slate-200">' + (c.disabled ? '<i class="fas fa-lock-open mr-1"></i>Enable' : '<i class="fas fa-ban mr-1"></i>Disable') + '</button>' +
+          '<button type="button" onclick="CoStaffUI.remove(' + c.id + ')" class="px-3 py-1.5 rounded-lg bg-red-50 text-red-600 text-xs font-semibold hover:bg-red-100"><i class="fas fa-trash mr-1"></i>Remove</button>' +
+        '</div>' +
+        '<div id="csStudents' + c.id + '" class="' + (open[c.id] ? '' : 'hidden ') + 'border-t border-slate-100 bg-slate-50 px-3 py-2 text-xs"></div>' +
+      '</div>';
+    }).join('');
+    Object.keys(open).forEach(function (id) { if (open[id]) loadStudents(Number(id)); });
+  }
+
+  async function loadStudents(id) {
+    const box = $('csStudents' + id); if (!box) return;
+    box.innerHTML = '<span class="text-slate-400">Loading…</span>';
+    try {
+      const j = await api('/api/staff/costaffs/' + id + '/students');
+      const rows = j.students || [];
+      let mine = [];
+      try { mine = (await api('/api/staff/students')).filter(function (s) { return s.link === 'added'; }); } catch (e) {}
+      box.innerHTML =
+        (rows.length ? rows.map(function (s) {
+          return '<div class="flex items-center justify-between gap-2 py-1"><span class="truncate"><b>' + esc(s.name) + '</b> <span class="text-slate-400">' + esc(s.grade || '') + '</span></span>' +
+            '<button type="button" onclick="CoStaffUI.moveStudent(' + s.id + ',\'me\')" class="shrink-0 text-emerald-700 font-semibold hover:underline">Move to me</button></div>';
+        }).join('') : '<p class="text-slate-400 py-1">No students under this co-staff yet.</p>') +
+        (mine.length ? '<div class="flex gap-2 pt-2 mt-1 border-t border-slate-200"><select id="csPick' + id + '" class="min-w-0 flex-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-white">' +
+          mine.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + '</option>'; }).join('') +
+          '</select><button type="button" onclick="CoStaffUI.moveStudent(document.getElementById(\'csPick' + id + '\').value,' + id + ')" class="shrink-0 px-3 py-1.5 rounded-lg bg-[#19A975] text-white font-semibold">Assign</button></div>' : '');
+    } catch (e) { box.innerHTML = '<span class="text-red-500">' + esc(e.message) + '</span>'; }
+  }
+  function toggleStudents(id) { open[id] = !open[id]; const box = $('csStudents' + id); if (box) box.classList.toggle('hidden', !open[id]); if (open[id]) loadStudents(id); }
+  async function moveStudent(studentId, staffId) {
+    try { await api('/api/staff/costaffs/assign-student', { method: 'POST', body: JSON.stringify({ studentId: Number(studentId), staffId: staffId === 'me' ? 'me' : Number(staffId) }) }); await refresh(); try { loadDirectory(); } catch (e) {} }
+    catch (e) { alert(e.message); }
+  }
+
+  // ----- modal
+  function reset() {
+    ['cs_name', 'cs_phone', 'cs_email', 'cs_subjects', 'cs_username', 'cs_password', 'cs_bio'].forEach(function (id) { const el = $(id); if (el) el.value = ''; });
+    const st = $('csStatus'); if (st) st.textContent = '';
+  }
+  function show(view) { $('csFormView').classList.toggle('hidden', view !== 'form'); $('csDoneView').classList.toggle('hidden', view !== 'done'); $('coStaffModal').classList.remove('hidden'); }
+  function openAdd() {
+    mode = 'add'; editId = null; reset(); show('form');
+    $('csTitle').textContent = 'Add co-staff'; $('csSubmit').textContent = 'Add co-staff';
+    $('cs_emailWrap').classList.remove('hidden'); $('cs_email').required = true; $('cs_editPw').classList.add('hidden');
+    $('cs_username').disabled = false; $('cs_username').required = true; $('cs_password').required = true;
+    genPassword();
+    setTimeout(function () { $('cs_name').focus(); }, 60);
+  }
+  function openEdit(id) {
+    const c = team.find(function (x) { return x.id === id; }); if (!c) return;
+    mode = 'edit'; editId = id; reset(); show('form');
+    $('csTitle').textContent = 'Edit ' + c.name; $('csSubmit').textContent = 'Save changes';
+    $('cs_name').value = c.name; $('cs_phone').value = c.phone || ''; $('cs_subjects').value = (c.subjects || []).join(', '); $('cs_bio').value = c.bio || '';
+    $('cs_emailWrap').classList.add('hidden'); $('cs_email').required = false;
+    $('cs_username').value = c.username; $('cs_username').disabled = true; $('cs_username').required = false;
+    $('cs_password').required = false; $('cs_editPw').classList.remove('hidden');
+  }
+  function closeModal() { $('coStaffModal').classList.add('hidden'); }
+  function genPassword() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+    const a = new Uint32Array(10); (window.crypto || {}).getRandomValues ? crypto.getRandomValues(a) : a.forEach(function (_, i) { a[i] = Math.floor(Math.random() * 1e9); });
+    $('cs_password').value = Array.from(a).map(function (n) { return chars[n % chars.length]; }).join('');
+  }
+  function suggestUsername() {
+    if (mode !== 'add') return;
+    const u = $('cs_username'); if (u.dataset.touched === '1' && u.value) return;
+    const base = ($('cs_name').value || '').toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '').slice(0, 22);
+    u.value = base;
+  }
+  async function submit(ev) {
+    ev.preventDefault();
+    const st = $('csStatus'), btn = $('csSubmit');
+    const body = { name: $('cs_name').value.trim(), phone: $('cs_phone').value.trim(), subjects: $('cs_subjects').value, bio: $('cs_bio').value.trim() };
+    st.className = 'text-sm text-slate-500'; st.textContent = 'Saving…'; btn.disabled = true;
+    try {
+      if (mode === 'add') {
+        body.email = $('cs_email').value.trim(); body.username = $('cs_username').value.trim(); body.password = $('cs_password').value;
+        const j = await api('/api/staff/costaffs', { method: 'POST', body: JSON.stringify(body) });
+        lastCreds = { name: j.costaff.name, username: j.costaff.username, password: body.password };
+        $('csDoneName').textContent = lastCreds.name; $('csDoneUser').textContent = lastCreds.username; $('csDonePass').textContent = lastCreds.password;
+        show('done');
+      } else {
+        if ($('cs_password').value) body.password = $('cs_password').value;
+        await api('/api/staff/costaffs/' + editId, { method: 'PUT', body: JSON.stringify(body) });
+        closeModal();
+      }
+      await refresh();
+    } catch (e) { st.className = 'text-sm text-red-600'; st.textContent = e.message; }
+    btn.disabled = false;
+  }
+  function copyCreds() {
+    if (!lastCreds) return;
+    const t = 'NOA login\nName: ' + lastCreds.name + '\nUsername: ' + lastCreds.username + '\nPassword: ' + lastCreds.password + '\n(Use the Staff / Admin login)';
+    try { navigator.clipboard.writeText(t); } catch (e) {}
+  }
+  async function toggleDisabled(id, disabled) {
+    if (disabled && !confirm('Disable this co-staff? They will be signed out and cannot log in until you enable them again.')) return;
+    try { await api('/api/staff/costaffs/' + id, { method: 'PUT', body: JSON.stringify({ disabled: !!disabled }) }); await refresh(); } catch (e) { alert(e.message); }
+  }
+  async function remove(id) {
+    const c = team.find(function (x) { return x.id === id; });
+    if (!confirm('Remove ' + (c ? c.name : 'this co-staff') + '? Their students will be moved to you.')) return;
+    try { await api('/api/staff/costaffs/' + id, { method: 'DELETE' }); await refresh(); try { loadDirectory(); } catch (e) {} } catch (e) { alert(e.message); }
+  }
+  document.addEventListener('input', function (e) { if (e.target && e.target.id === 'cs_username') e.target.dataset.touched = '1'; });
+  setTimeout(function () { try { init(); } catch (e) {} }, 800);   // also covers pages that never call initStaffPlatformUi
+
+  return { init, refresh, openAdd, openEdit, closeModal, submit, genPassword, suggestUsername, copyCreds, toggleStudents, moveStudent, toggleDisabled, remove };
+})();
+</script>
+
+<script id="classFixes">
+/* ===================== CLASS FIXES: fullscreen + shared file ===================== */
+(function () {
+  'use strict';
+  let wantFs = false, backBtn = null, wantTimer = null;
+  const shell = () => document.getElementById('liveClassShell');
+  const isFs = () => { const sh = shell(); return !!sh && (document.fullscreenElement === sh || document.webkitFullscreenElement === sh); };
+
+  function showBack() {
+    if (backBtn || !wantFs) return;
+    backBtn = document.createElement('button');
+    backBtn.type = 'button'; backBtn.className = 'lc-fsback'; backBtn.textContent = '⛶ Tap to return to full screen';
+    backBtn.onclick = function () { enterFs(); };
+    document.body.appendChild(backBtn);
+  }
+  function hideBack() { if (backBtn) { backBtn.remove(); backBtn = null; } }
+  function enterFs() {
+    const sh = shell(); if (!sh) return;
+    try { (sh.requestFullscreen ? sh.requestFullscreen({ navigationUI: 'hide' }) : sh.webkitRequestFullscreen()); } catch (e) {}
+    wantFs = false; hideBack();
+  }
+  // The browser's file picker can drop full screen. Remember it and offer a one-tap way back.
+  function afterPicker() {
+    setTimeout(function () {
+      if (wantFs && !isFs()) {
+        try { const sh = shell(); if (sh) sh.scrollIntoView({ block: 'start' }); } catch (e) {}
+        showBack();
+      }
+    }, 350);
+  }
+  const origTrigger = window.triggerShareFile;
+  if (typeof origTrigger === 'function') {
+    window.triggerShareFile = function () {
+      wantFs = isFs(); clearTimeout(wantTimer); wantTimer = setTimeout(function () { wantFs = false; hideBack(); }, 60000);
+      return origTrigger.apply(this, arguments);
+    };
+  }
+  const origSelected = window.onShareFileSelected;
+  if (typeof origSelected === 'function') {
+    window.onShareFileSelected = function () { const r = origSelected.apply(this, arguments); afterPicker(); return r; };
+  }
+  window.addEventListener('focus', afterPicker);
+
+  function syncFs() {
+    const sh = shell(); if (!sh) return;
+    const on = isFs();
+    sh.classList.toggle('lc-fs', on);
+    if (on) { wantFs = false; hideBack(); }
+    // let everything re-measure for the new size (stage, board, file viewer)
+    [60, 250].forEach(function (ms) {
+      setTimeout(function () {
+        try { updateHostStageLayout(); } catch (e) {}
+        try { resizeBoardCanvas(); } catch (e) {}
+        try { if (typeof resizeFileAnnotateCanvas === 'function') resizeFileAnnotateCanvas(); } catch (e) {}
+        try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+      }, ms);
+    });
+  }
+  document.addEventListener('fullscreenchange', syncFs);
+  document.addEventListener('webkitfullscreenchange', syncFs);
+
+  window.toggleClassFullscreen = function () {
+    const sh = shell(); if (!sh) return;
+    if (isFs()) { (document.exitFullscreen || document.webkitExitFullscreen || function () {}).call(document); }
+    else { try { (sh.requestFullscreen ? sh.requestFullscreen({ navigationUI: 'hide' }) : sh.webkitRequestFullscreen()); } catch (e) {} }
+  };
 })();
 </script>
 
