@@ -1992,6 +1992,79 @@ The most recent SIMCC examinations in Singapore underscored the organization’s
     window.scrollTo({ top: window.innerHeight * 0.85, behavior: 'smooth' });
   };
 
+  // Unlock the rest of the page without needing to click the arrow:
+  //  • Mobile / touch: two upward swipes (finger slides from lower → upper)
+  //  • PC: any mouse-wheel / trackpad attempt to scroll down, or ArrowDown / PageDown / Space
+  (function () {
+    var unlocked = false;
+    function unlock() {
+      if (unlocked || !document.documentElement.classList.contains('page-locked')) return;
+      unlocked = true;
+      window.revealMoreContent();
+    }
+
+    // ---- Touch: require two clear upward swipes within a short window ----
+    var swipeCount = 0;
+    var swipeResetTimer = null;
+    var startY = null;
+    var startX = null;
+    var MIN_UP_DIST = 48;   // px
+    var MAX_HORIZONTAL = 1.35; // vertical must dominate
+    var SWIPE_WINDOW = 2000; // ms to finish the second swipe
+
+    function onTouchStart(e) {
+      if (!document.documentElement.classList.contains('page-locked')) return;
+      if (e.touches.length !== 1) return;
+      startY = e.touches[0].clientY;
+      startX = e.touches[0].clientX;
+    }
+
+    function onTouchEnd(e) {
+      if (!document.documentElement.classList.contains('page-locked') || startY == null) return;
+      var t = e.changedTouches[0];
+      var dy = startY - t.clientY;          // positive = upward
+      var dx = Math.abs(t.clientX - startX);
+      startY = null;
+      startX = null;
+      if (dy >= MIN_UP_DIST && dy > dx * MAX_HORIZONTAL) {
+        swipeCount += 1;
+        clearTimeout(swipeResetTimer);
+        if (swipeCount >= 2) {
+          unlock();
+          swipeCount = 0;
+        } else {
+          swipeResetTimer = setTimeout(function () { swipeCount = 0; }, SWIPE_WINDOW);
+        }
+      }
+    }
+
+    // ---- Mouse wheel / trackpad: any downward scroll attempt ----
+    function onWheel(e) {
+      if (!document.documentElement.classList.contains('page-locked')) return;
+      // deltaY > 0 means the user is trying to scroll the page downward
+      if (e.deltaY > 0) {
+        e.preventDefault();
+        unlock();
+      }
+    }
+
+    // ---- Keyboard: Down / PageDown / Space ----
+    function onKeyDown(e) {
+      if (!document.documentElement.classList.contains('page-locked')) return;
+      var k = e.key;
+      if (k === 'ArrowDown' || k === 'PageDown' || k === ' ' || k === 'Spacebar' ||
+          e.keyCode === 40 || e.keyCode === 34 || e.keyCode === 32) {
+        e.preventDefault();
+        unlock();
+      }
+    }
+
+    document.addEventListener('touchstart', onTouchStart, { passive: true });
+    document.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKeyDown, { passive: false });
+  })();
+
   // Keep Login / Register working while the rest of the page is locked
   window.showLoginModal = function () {
     var m = document.getElementById('loginModal');
