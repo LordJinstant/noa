@@ -5893,6 +5893,20 @@ app.delete('/api/class-summaries/:id', (req, res) => {
 // Room map: code -> Map(socketId -> { name, isHost })
 const socketRooms = new Map();
 
+// ---- Host "snooze": pause one participant's hand-raises and permission requests for a set time (undoable) ----
+const classSnoozes = new Map();   // "ROOM|identity" -> until (ms epoch). Keyed by account, so rejoining does not escape it.
+function snoozeKey(rc, sock) {
+  const d = (sock && sock.data) || {};
+  return String(rc) + '|' + (d.userId ? 'u:' + d.userId : d.email ? 'e:' + d.email : d.username ? 'n:' + d.username : 's:' + (sock && sock.id));
+}
+function snoozeUntilFor(rc, sock) {
+  const k = snoozeKey(rc, sock);
+  const u = classSnoozes.get(k) || 0;
+  if (u && u <= Date.now()) { classSnoozes.delete(k); return 0; }
+  return u;
+}
+setInterval(() => { const n = Date.now(); classSnoozes.forEach((u, k) => { if (u <= n) classSnoozes.delete(k); }); }, 10 * 60 * 1000).unref();
+
 // Live Class Plus: per-room chat history, poll and room switches (memory only, cleared when the class ends)
 const liveExtras = new Map();
 function getLiveExtras(code) {
@@ -5998,6 +6012,16 @@ io.on('connection', (socket) => {
 
     // New joiner receives existing peers (client only opens WebRTC to host)
     socket.emit('room-peers', { peers, code: roomCode, count, members });
+    // Still snoozed from before a reconnect? Tell them (and the host) again.
+    if (!socket.data.isHost) {
+      const sn = snoozeUntilFor(roomCode, socket);
+      if (sn) {
+        socket.emit('snoozed', { until: sn });
+        socketRooms.get(roomCode) && socketRooms.get(roomCode).forEach(function (member, id) {
+          if (member && member.isHost) io.to(id).emit('snooze-state', { to: socket.id, until: sn, name: socket.data.name || '' });
+        });
+      }
+    }
     socket.to(roomCode).emit('user-joined', {
       id: socket.id,
       name: socket.data.name,
@@ -6121,10 +6145,56 @@ io.on('connection', (socket) => {
   socket.on('hand-raise', ({ code, raised, name }) => {
     if (!code) return;
     const rc = String(code).toUpperCase();
+    if (raised && !socket.data.isHost) {
+      const until = snoozeUntilFor(rc, socket);
+      if (until) { socket.emit('snoozed', { until, blocked: 'hand' }); return; }   // host paused this person's requests
+    }
     socket.to(rc).emit('hand-raise', {
       from: socket.id,
       name: name || socket.data.name || 'Participant',
       raised: !!raised
+    });
+  });
+  // Host: snooze a participant's requests for N minutes (1-240), or undo it early
+  function notifyHostsSnooze(rc, to, until, name) {
+    const room = socketRooms.get(rc);
+    if (!room) return;
+    room.forEach(function (member, id) { if (member && member.isHost) io.to(id).emit('snooze-state', { to, until, name: name || '' }); });
+  }
+  socket.on('snooze-set', ({ code, to, minutes }) => {
+    if (!code || !to || !socket.data.isHost) return;
+    const rc = String(code).toUpperCase();
+    if (socket.data.roomCode !== rc) return;
+    const target = io.sockets.sockets.get(String(to));
+    if (!target || target.data.roomCode !== rc || target.data.isHost) return;
+    const mins = Math.max(1, Math.min(240, Math.round(Number(minutes) || 10)));
+    const until = Date.now() + mins * 60000;
+    classSnoozes.set(snoozeKey(rc, target), until);
+    target.emit('snoozed', { until, minutes: mins, by: socket.data.name || 'Host' });
+    io.to(rc).emit('hand-raise', { from: target.id, name: target.data.name || 'Participant', raised: false });   // lower any raised hand
+    notifyHostsSnooze(rc, target.id, until, target.data.name);
+  });
+  socket.on('snooze-clear', ({ code, to }) => {
+    if (!code || !to || !socket.data.isHost) return;
+    const rc = String(code).toUpperCase();
+    if (socket.data.roomCode !== rc) return;
+    const target = io.sockets.sockets.get(String(to));
+    if (!target || target.data.roomCode !== rc) return;
+    classSnoozes.delete(snoozeKey(rc, target));
+    target.emit('snoozed', { until: 0 });
+    notifyHostsSnooze(rc, target.id, 0, target.data.name);
+  });
+  // A host (re)joining asks for the current snoozes so the badges are right
+  socket.on('snooze-sync', ({ code }) => {
+    if (!code || !socket.data.isHost) return;
+    const rc = String(code).toUpperCase();
+    const room = socketRooms.get(rc);
+    if (!room || socket.data.roomCode !== rc) return;
+    room.forEach(function (member, id) {
+      const t = io.sockets.sockets.get(id);
+      if (!t || t.data.isHost) return;
+      const u = snoozeUntilFor(rc, t);
+      if (u) socket.emit('snooze-state', { to: id, until: u, name: t.data.name || '' });
     });
   });
   socket.on('hand-allow', ({ code, to, name }) => {
@@ -6144,6 +6214,10 @@ io.on('connection', (socket) => {
     const rc = String(code).toUpperCase();
     const room = socketRooms.get(rc);
     if (!room) return;
+    if (!socket.data.isHost) {
+      const until = snoozeUntilFor(rc, socket);
+      if (until) { socket.emit('snoozed', { until, blocked: kind }); return; }
+    }
     room.forEach(function (member, id) {
       if (member && member.isHost) {
         io.to(id).emit('media-request', {

@@ -1665,6 +1665,97 @@
       #lcCaption{font-size:14px;bottom:86px}
     }
     @media (prefers-reduced-motion:reduce){.lc-fly,#lcPanel.open,.lc-toast{animation:none!important}}
+
+    /* ================= CLASS PLUS 2: file-panel fix, host avatar, participants grid, snooze ================= */
+    /* The id rule "#sharedFilePanel{display:flex}" beat Tailwind's .hidden, so the file toolbar showed even with no file */
+    #sharedFilePanel.hidden{display:none!important}
+
+    /* host avatar on the big display (camera off) */
+    #stageHostAvatar{position:absolute;inset:0;z-index:6;display:none;align-items:center;justify-content:center;flex-direction:column;gap:12px;
+      background:radial-gradient(circle at 50% 38%,#12274a 0%,#070d1a 72%);overflow:hidden}
+    #stageHostAvatar.on{display:flex}
+    #stageHostAvatar::before{content:'';position:absolute;inset:0;pointer-events:none;
+      background-image:linear-gradient(rgba(52,211,153,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(52,211,153,.07) 1px,transparent 1px);
+      background-size:34px 34px;-webkit-mask-image:radial-gradient(circle,#000 25%,transparent 72%);mask-image:radial-gradient(circle,#000 25%,transparent 72%)}
+    .sha-orb{--v:0;--jx:0px;--jy:0px;position:relative;width:clamp(96px,24%,200px);aspect-ratio:1;border-radius:50%;display:flex;align-items:center;justify-content:center;
+      transform:translate(var(--jx),var(--jy)) scale(calc(1 + var(--v) * .24));
+      box-shadow:0 0 calc(24px + var(--v) * 70px) rgba(56,189,248,calc(.22 + var(--v) * .55));transition:transform .05s linear,box-shadow .08s linear}
+    .sha-orb::before{content:'';position:absolute;inset:-7px;border-radius:50%;z-index:0;
+      background:conic-gradient(from 0deg,#34d399,#38bdf8,#a78bfa,#f472b6,#34d399);animation:shaSpin 3.6s linear infinite;
+      filter:blur(calc(.6px + var(--v) * 5px));opacity:calc(.6 + var(--v) * .4)}
+    .sha-orb::after{content:'';position:absolute;inset:0;border-radius:50%;z-index:0;background:radial-gradient(circle at 35% 30%,#16294a,#08111f 70%);box-shadow:inset 0 0 22px rgba(56,189,248,.25)}
+    .sha-txt{position:relative;z-index:1;font:800 clamp(30px,8.5vw,78px)/1 ui-monospace,'SFMono-Regular',Menlo,Consolas,'Courier New',monospace;letter-spacing:.07em;color:#d1fae5;
+      text-shadow:0 0 calc(8px + var(--v) * 28px) rgba(52,211,153,.95),0 0 2px #fff}
+    .sha-name{position:relative;z-index:1;color:#e2e8f0;font-weight:700;font-size:clamp(13px,1.6vw,18px);letter-spacing:.02em}
+    .sha-sub{position:relative;z-index:1;color:#64748b;font-size:11px;font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:.14em;text-transform:uppercase}
+    @keyframes shaSpin{to{transform:rotate(360deg)}}
+    #mainStage.stage-blank.stage-avatar::after{content:none}
+
+    /* floating participants button: appears on tap, hides after 4s, draggable */
+    #lcPartFab{position:fixed;left:12px;top:12px;width:42px;height:42px;border-radius:50%;z-index:77;display:none;align-items:center;justify-content:center;
+      background:rgba(15,23,42,.94);color:#fff;border:1px solid rgba(52,211,153,.6);box-shadow:0 8px 24px rgba(0,0,0,.5);touch-action:none;cursor:grab;
+      opacity:0;transform:scale(.7);pointer-events:none;transition:opacity .25s,transform .25s,background .2s;-webkit-tap-highlight-color:transparent;user-select:none}
+    #liveClassShell.lc-live #lcPartFab{display:flex}
+    #lcPartFab.show,#lcPartFab.open{opacity:1;transform:none;pointer-events:auto}
+    #lcPartFab.open{background:#19A975}
+    #lcPartFab.dragging{cursor:grabbing;transition:none;transform:scale(1.08)}
+    #lcPartFab .n{position:absolute;top:-6px;right:-6px;min-width:19px;height:19px;border-radius:99px;background:#19A975;color:#fff;font:800 10px/19px system-ui,sans-serif;text-align:center;padding:0 5px;border:2px solid #0f172a}
+    #lcPartFab.open .n{background:#0f172a}
+
+    /* participants grid */
+    #lcPartGrid .hidden,#stageHostAvatar .hidden,#lcSnoozeModal .hidden{display:none!important}
+    #lcPartGrid{position:fixed;left:12px;right:12px;top:62px;bottom:96px;z-index:73;display:none;flex-direction:column;background:rgba(7,13,26,.95);
+      backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--lc-line);border-radius:22px;box-shadow:0 28px 70px rgba(0,0,0,.6);color:#e2e8f0;overflow:hidden}
+    #lcPartGrid.open{display:flex;animation:lcSlide .22s cubic-bezier(.22,1,.36,1)}
+    .pg-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--lc-line)}
+    .pg-head h3{font-size:15px;font-weight:800;color:#fff;margin-right:2px}
+    .pg-stats{display:flex;gap:6px;flex-wrap:wrap;flex:1;min-width:0}
+    .pg-chip{font-size:11px;font-weight:700;padding:4px 10px;border-radius:99px;background:#17223b;color:#cbd5e1;white-space:nowrap}
+    .pg-chip.hot{background:rgba(245,158,11,.2);color:#fcd34d}.pg-chip.live{background:rgba(52,211,153,.18);color:#6ee7b7}
+    .pg-tools{display:flex;gap:6px;align-items:center}
+    #pgSearch{padding:7px 12px;border-radius:12px;background:#17223b;border:1px solid #2a3858;color:#fff;font-size:12px;width:140px;outline:none}
+    .pg-sz{display:flex;background:#17223b;border-radius:10px;padding:2px}
+    .pg-sz button{width:28px;height:26px;border-radius:8px;font-size:11px;font-weight:800;color:#94a3b8}.pg-sz button.on{background:#19A975;color:#fff}
+    #pgGrid{flex:1;overflow:auto;padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--pg-min,170px),1fr));grid-auto-rows:var(--pg-h,128px);gap:10px;align-content:start;overscroll-behavior:contain}
+    .pg-tile{position:relative;border-radius:16px;overflow:hidden;background:linear-gradient(135deg,#18243f,#0c1424);border:2px solid transparent;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+    .pg-tile:hover{border-color:rgba(255,255,255,.2)}
+    .pg-tile.speaking{border-color:#34d399;box-shadow:0 0 0 3px rgba(52,211,153,.22),0 0 26px rgba(52,211,153,.35)}
+    .pg-tile.focus{grid-column:span 2;grid-row:span 2}
+    .pg-tile video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+    .pg-tile.me video{transform:scaleX(-1)}
+    .pg-av{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+    .pg-av b{width:min(62px,44%);aspect-ratio:1;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font:800 clamp(15px,2.2vw,24px)/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.05em;text-shadow:0 1px 3px rgba(0,0,0,.4);box-shadow:0 6px 18px rgba(0,0,0,.35)}
+    .pg-bar{position:absolute;left:0;right:0;bottom:0;padding:20px 8px 6px;background:linear-gradient(transparent,rgba(0,0,0,.78));display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:#fff}
+    .pg-bar .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .pg-bar .ic{font-size:11px;color:#94a3b8}.pg-bar .ic.off{color:#f87171}
+    .pg-host{font-size:9px;font-weight:800;padding:1px 6px;border-radius:99px;background:#f59e0b;color:#1f1300;letter-spacing:.04em}
+    .pg-hand{position:absolute;top:8px;left:8px;min-width:26px;height:26px;padding:0 7px;border-radius:99px;background:#f59e0b;color:#1f1300;font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center;gap:3px;box-shadow:0 4px 12px rgba(0,0,0,.4);animation:pgWave 1.2s ease-in-out infinite}
+    @keyframes pgWave{0%,100%{transform:rotate(0)}25%{transform:rotate(-12deg)}75%{transform:rotate(12deg)}}
+    .pg-snz{position:absolute;top:8px;right:40px;height:22px;padding:0 8px;border-radius:99px;background:#6d28d9;color:#fff;font:700 10px/22px ui-monospace,Menlo,monospace}
+    .pg-more{position:absolute;top:6px;right:6px;width:28px;height:28px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font-size:12px;display:none}
+    .pg-tile:hover .pg-more,.pg-tile.menu .pg-more{display:block}
+    .pg-eq{display:none;gap:2px;align-items:flex-end;height:12px}
+    .pg-tile.speaking .pg-eq{display:flex}
+    .pg-eq i{display:block;width:3px;background:#34d399;border-radius:2px;animation:pgEq .7s ease-in-out infinite}
+    .pg-eq i:nth-child(1){height:5px}.pg-eq i:nth-child(2){height:11px;animation-delay:.15s}.pg-eq i:nth-child(3){height:7px;animation-delay:.3s}
+    @keyframes pgEq{0%,100%{transform:scaleY(.4)}50%{transform:scaleY(1)}}
+    .pg-menu{position:absolute;top:36px;right:6px;z-index:5;min-width:170px;padding:6px;border-radius:14px;background:#0f172a;border:1px solid var(--lc-line);box-shadow:0 14px 36px rgba(0,0,0,.6);display:none}
+    .pg-tile.menu .pg-menu{display:block}
+    .pg-menu button{display:flex;width:100%;gap:10px;align-items:center;padding:8px 10px;border-radius:10px;font-size:12px;font-weight:600;color:#e2e8f0;text-align:left}
+    .pg-menu button:hover{background:rgba(255,255,255,.08)}.pg-menu button.bad{color:#fca5a5}
+    .pg-empty{grid-column:1/-1;text-align:center;color:#64748b;padding:30px;font-size:13px}
+
+    /* snooze dialog + participant chip */
+    .sz-chips{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+    .sz-chips button{padding:10px 16px;border-radius:12px;background:#17223b;color:#e2e8f0;font-weight:800;font-size:13px;border:1px solid #2a3858}
+    .sz-chips button:hover,.sz-chips button.on{background:#6d28d9;border-color:#8b5cf6;color:#fff}
+    .sz-row{display:flex;gap:8px;align-items:center}
+    .sz-row input{width:90px;padding:9px 12px;border-radius:12px;background:#17223b;border:1px solid #2a3858;color:#fff;font-size:14px;outline:none}
+    #lcSnoozeChip{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:91;display:none;align-items:center;gap:8px;padding:8px 14px;border-radius:99px;background:#4c1d95;color:#fff;font:700 12px system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+    #lcSnoozeChip.on{display:flex}
+    #lcRecChip{background:#dc2626!important;color:#fff!important;animation:lcRecPulse 1.4s ease-in-out infinite;cursor:pointer}
+    @keyframes lcRecPulse{50%{opacity:.65}}
+    @media(max-width:700px){#lcPartGrid{left:6px;right:6px;top:58px;bottom:84px}#pgSearch{width:110px}.pg-tile.focus{grid-column:span 2;grid-row:span 2}}
   </style>
 </head>
 <body class="bg-slate-50 text-slate-800">
@@ -1975,6 +2066,7 @@
                     <span class="am-bar"></span><span class="am-bar"></span><span class="am-bar"></span><span class="am-bar"></span><span class="am-bar"></span>
                   </div>
                   <video id="focusVideo" autoplay playsinline class="hidden w-full h-full object-contain bg-black"></video>
+                  <div id="stageHostAvatar" aria-hidden="true"><div class="sha-orb" id="shaOrb"><span class="sha-txt" id="shaTxt">··</span></div><div class="sha-name" id="shaName"></div><div class="sha-sub" id="shaSub">Camera off</div></div>
                   <div id="screenShareBadge" class="hidden absolute top-3 left-3 px-3 py-1 rounded-lg bg-indigo-600 text-white text-xs font-semibold z-10"><i class="fas fa-desktop mr-1"></i>Screen sharing</div>
                   <div id="waitingOverlay" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/95 text-white p-6 z-10">
                     <div id="codeSetupPanel" class="w-full max-w-sm text-center">
@@ -2152,6 +2244,7 @@
                     <button id="btnCopyClassLink" type="button" onclick="copyClassInviteLink();LCP.closeMenu()" class="hidden lc-mi"><i class="fas fa-link"></i>Copy invite link</button>
                     <button id="btnRecordClass" type="button" onclick="toggleClassRecording();LCP.closeMenu()" class="hidden lc-mi"><i class="fas fa-circle" style="color:#f43f5e"></i><span>Record</span></button>
                     <p class="lc-mh">View</p>
+                    <button type="button" class="lc-mi" id="miParts" onclick="LCP.closeMenu();PartGrid.toggle()"><i class="fas fa-th"></i><span id="miPartsTxt">Show participants</span><span class="lc-tick" id="miPartsTick">Off</span></button>
                     <button type="button" class="lc-mi" onclick="LCP.cycleLayout()"><i class="fas fa-th-large"></i>Layout<span class="lc-tick" id="lcLayoutTick">Speaker</span></button>
                     <button type="button" class="lc-mi" onclick="LCP.closeMenu();toggleClassFullscreen()"><i class="fas fa-expand"></i>Fullscreen<small>F</small></button>
                     <button type="button" class="lc-mi" id="miCaptions" onclick="LCP.toggleCaptions()"><i class="fas fa-closed-captioning"></i><span id="miCapTxt">Live captions</span><span class="lc-tick" id="lcCapTick">Off</span></button>
@@ -2211,6 +2304,25 @@
             <div id="lcReactLayer"></div>
             <div id="lcCaption"><b id="lcCapWho"></b><span id="lcCapTxt"></span></div>
             <div id="lcToasts"></div>
+            <!-- ===== CLASS PLUS 2: floating participants button + grid + snooze ===== -->
+            <button id="lcPartFab" type="button" title="Participants (tap to show / hide)" aria-label="Show participants"><i class="fas fa-users"></i><span class="n" id="lcPartFabN">0</span></button>
+            <section id="lcPartGrid" aria-label="Participants">
+              <div class="pg-head">
+                <h3>Participants</h3>
+                <div class="pg-stats" id="pgStats"></div>
+                <div class="pg-tools">
+                  <input id="pgSearch" type="search" placeholder="Search…" autocomplete="off">
+                  <div class="pg-sz" id="pgSize"><button type="button" data-s="s" title="Small tiles">S</button><button type="button" data-s="m" class="on" title="Medium tiles">M</button><button type="button" data-s="l" title="Large tiles">L</button></div>
+                  <button type="button" class="lc-x" style="margin:0" onclick="PartGrid.close()" title="Hide participants"><i class="fas fa-times"></i></button>
+                </div>
+              </div>
+              <div id="pgGrid"></div>
+            </section>
+            <div class="lc-modal" id="lcSnoozeModal" onclick="if(event.target===this)Snooze.close()">
+              <div class="lc-mcard" style="width:min(400px,100%)" id="szCard"></div>
+            </div>
+            <div id="lcSnoozeChip"><i class="fas fa-bell-slash"></i><span id="szChipTxt"></span></div>
+
             <div id="lcPttHint">🎙 Talking… release Space to mute</div>
 
             <div class="lc-modal" id="lcKeysModal" onclick="if(event.target===this)LCP.closeModals()">
@@ -11090,9 +11202,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const hostBtns = host() && !r.me && !r.isHost ?
         '<div class="lc-pa">' + (r.handRaised ? '<button class="go" onclick="LCP.allow(\'' + r.id + '\')">Allow</button>' : '') +
         (r.micOn ? '<button title="Mute" onclick="LCP.mute(\'' + r.id + '\')"><i class="fas fa-microphone-slash"></i></button>' : '') +
+        '<button title="Snooze requests" onclick="Snooze.openFor(\'' + r.id + '\')"><i class="fas fa-bell-slash"></i></button>' +
         '<button class="bad" title="Remove" onclick="LCP.kick(\'' + r.id + '\')"><i class="fas fa-user-slash"></i></button></div>' : '';
       return '<div class="lc-p">' + avatar(r.name) + '<div class="nm">' + esc(r.name) + (r.me ? ' (you)' : '') +
-        '<small>' + (r.isHost ? 'Host' : 'Student') + (r.handRaised ? ' · ✋ hand up' : '') + '</small></div>' +
+        '<small>' + (r.isHost ? 'Host' : 'Student') + (r.handRaised ? ' · ✋ hand up' : '') + ((window.Snooze && Snooze.left(r.id)) ? ' · ⏸ snoozed ' + Snooze.left(r.id) : '') + '</small></div>' +
         '<div class="st"><i class="fas fa-microphone' + (r.micOn ? '' : '-slash off') + '"></i><i class="fas fa-video' + (r.camOn ? '' : '-slash off') + '"></i></div>' + hostBtns + '</div>';
     };
     let html = '';
@@ -11733,6 +11846,567 @@ window.CoStaffUI = (function () {
     if (isFs()) { (document.exitFullscreen || document.webkitExitFullscreen || function () {}).call(document); }
     else { try { (sh.requestFullscreen ? sh.requestFullscreen({ navigationUI: 'hide' }) : sh.webkitRequestFullscreen()); } catch (e) {} }
   };
+})();
+</script>
+
+<script id="classPlus2">
+/* ===================== CLASS PLUS 2 =====================
+   Participants grid + floating button · host avatar on the big display · snooze requests · reliable class recorder */
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const shell = () => $('liveClassShell');
+  const live = () => { try { return !!activeClassCode; } catch (e) { return false; } };
+  const host = () => { try { return !!isClassHost; } catch (e) { return false; } };
+  const sock = () => { try { return socket; } catch (e) { return null; } };
+  const hue = (n) => { let h = 0; String(n || '?').split('').forEach((c) => { h = (h * 31 + c.charCodeAt(0)) % 360; }); return h; };
+  const letters2 = (n) => String(n || '').replace(/[^A-Za-z0-9\u00C0-\u024F]/g, '').slice(0, 2).toUpperCase();
+  const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+  function ptoast(text, icon) {
+    const box = $('lcToasts'); if (!box) return;
+    const el = document.createElement('div'); el.className = 'lc-toast';
+    el.innerHTML = '<span class="ic">' + (icon || '💬') + '</span><span class="tx">' + esc(text) + '</span>';
+    el.onclick = () => el.remove();
+    while (box.children.length > 3) box.firstChild.remove();
+    box.appendChild(el); setTimeout(() => el.remove(), 4500);
+  }
+
+  // speaking level (0..1) for 'local' or 'peer:<id>' - reuses the page's own audio meters
+  function levelOf(key) {
+    try {
+      const m = audioMeterMap[key];
+      if (!m || !(m.micOnGetter && m.micOnGetter())) return 0;
+      const len = m.data.length, a = Math.floor(len * 0.05), b = Math.floor(len * 0.55);
+      let sum = 0, n = 0;
+      for (let i = a; i < b; i++) { sum += m.data[i]; n++; }
+      return n ? Math.pow(Math.min(1, (sum / n) / 110), 0.8) : 0;
+    } catch (e) { return 0; }
+  }
+
+  /* =====================================================  SNOOZE  */
+  const Snooze = (function () {
+    const until = {};          // host side: peerId -> end time
+    let mine = 0;              // participant side
+    let target = null;
+    const left = (id) => { const u = until[id]; return u && u > Date.now() ? mmss(u - Date.now()) : ''; };
+    function openFor(id) {
+      if (!host()) return;
+      target = id;
+      const rows = rowsNow(); const r = rows.find((x) => x.id === id) || {};
+      const name = r.name || (peerMeta[id] && peerMeta[id].name) || 'this participant';
+      const active = until[id] && until[id] > Date.now();
+      $('szCard').innerHTML =
+        '<h3>Snooze requests <button type="button" class="lc-x" style="margin:0" onclick="Snooze.close()"><i class="fas fa-times"></i></button></h3>' +
+        '<p class="text-sm" style="color:#94a3b8">Pause hand-raises and permission requests from <b style="color:#fff">' + esc(name) + '</b>. You can undo it any time.</p>' +
+        (active
+          ? '<div style="margin:14px 0;padding:14px;border-radius:14px;background:#2e1065;color:#ddd6fe;font-weight:700">⏸ Snoozed - <span id="szLeft">' + left(id) + '</span> left</div>' +
+            '<div class="flex gap-2"><button type="button" class="lc-btn" style="background:#16a34a" onclick="Snooze.clear(\'' + id + '\')">Undo snooze now</button><button type="button" class="lc-btn alt" onclick="Snooze.close()">Close</button></div>'
+          : '<div class="sz-chips">' + [10, 15, 20, 30].map((m) => '<button type="button" onclick="Snooze.set(\'' + id + '\',' + m + ')">' + m + ' min</button>').join('') + '</div>' +
+            '<div class="sz-row"><span style="color:#94a3b8;font-size:13px">Custom</span><input id="szCustom" type="number" min="1" max="240" value="45"><span style="color:#94a3b8;font-size:13px">minutes</span>' +
+            '<button type="button" class="lc-btn" style="background:#6d28d9;margin-left:auto" onclick="Snooze.set(\'' + id + '\',+document.getElementById(\'szCustom\').value)">Snooze</button></div>');
+      $('lcSnoozeModal').classList.add('open');
+    }
+    function close() { $('lcSnoozeModal').classList.remove('open'); target = null; }
+    function set(id, minutes) {
+      const s = sock(); if (!s || !live()) return;
+      minutes = Math.max(1, Math.min(240, Math.round(Number(minutes) || 10)));
+      s.emit('snooze-set', { code: activeClassCode, to: id, minutes });
+      until[id] = Date.now() + minutes * 60000;      // optimistic; the server confirms
+      close(); ptoast('Requests snoozed for ' + minutes + ' min', '⏸'); PartGrid.render();
+    }
+    function clear(id) {
+      const s = sock(); if (!s || !live()) return;
+      s.emit('snooze-clear', { code: activeClassCode, to: id });
+      delete until[id]; close(); ptoast('Snooze undone', '✅'); PartGrid.render();
+    }
+    function onState(d) { if (!d || !d.to) return; if (d.until && d.until > Date.now()) until[d.to] = d.until; else delete until[d.to]; PartGrid.render(); }
+    function onMine(d) {
+      mine = d && d.until && d.until > Date.now() ? d.until : 0;
+      if (mine) ptoast('The host paused your requests for ' + mmss(mine - Date.now()) + '.', '⏸');
+      else ptoast('You can ask again now.', '✅');
+      tick();
+    }
+    function blocked() {
+      if (host() || !mine || mine <= Date.now()) return false;
+      ptoast('Requests are paused by the host - ' + mmss(mine - Date.now()) + ' left.', '⏸');
+      return true;
+    }
+    function tick() {
+      const chip = $('lcSnoozeChip');
+      if (mine && mine > Date.now() && !host()) { chip.classList.add('on'); $('szChipTxt').textContent = 'Requests paused · ' + mmss(mine - Date.now()); }
+      else { chip.classList.remove('on'); if (mine && mine <= Date.now()) { mine = 0; ptoast('You can ask again now.', '✅'); } }
+      const sl = $('szLeft'); if (sl && target) { const l = left(target); if (l) sl.textContent = l; else openFor(target); }
+      Object.keys(until).forEach((k) => { if (until[k] <= Date.now()) delete until[k]; });
+    }
+    setInterval(tick, 1000);
+    return { openFor, close, set, clear, onState, onMine, blocked, left, isMine: () => mine > Date.now() };
+  })();
+  window.Snooze = Snooze;
+
+  // block the participant's own requests while snoozed (the server enforces it too)
+  const _rcp = window.requestClassPermission;
+  if (typeof _rcp === 'function') window.requestClassPermission = function () { if (Snooze.blocked()) return; return _rcp.apply(this, arguments); };
+  const _trh = window.toggleRaiseHand;
+  if (typeof _trh === 'function') window.toggleRaiseHand = function () { try { if (!handRaised && Snooze.blocked()) return; } catch (e) {} return _trh.apply(this, arguments); };
+
+  /* =====================================================  PARTICIPANTS GRID  */
+  function rowsNow() {
+    let p; try { p = collectRosterUnique(); } catch (e) { return []; }
+    return p.hosts.concat(p.participants);
+  }
+  const PartGrid = (function () {
+    let isOpen = false, size = 'm', query = '', focusId = null, menuId = null, fabTimer = null;
+    const tiles = new Map();         // id -> element
+    const handAt = {};
+    const SIZES = { s: ['128px', '98px'], m: ['170px', '128px'], l: ['250px', '188px'] };
+
+    function streamFor(r) { return r.me ? (typeof mediaStream !== 'undefined' ? mediaStream : null) : (peerMeta[r.id] && peerMeta[r.id].stream) || null; }
+    function hasLiveVideo(stream) { try { return !!stream && stream.getVideoTracks().some((t) => t.readyState === 'live'); } catch (e) { return false; } }
+
+    function makeTile(id) {
+      const el = document.createElement('div'); el.className = 'pg-tile'; el.dataset.id = id;
+      el.innerHTML = '<video muted playsinline autoplay class="hidden"></video><div class="pg-av"><b></b></div><div class="pg-hand hidden"></div><div class="pg-snz hidden"></div>' +
+        '<button type="button" class="pg-more hidden" title="Actions"><i class="fas fa-ellipsis-h"></i></button><div class="pg-menu"></div>' +
+        '<div class="pg-bar"><span class="pg-host hidden">HOST</span><span class="nm"></span><span class="pg-eq"><i></i><i></i><i></i></span><i class="fas ic mic"></i><i class="fas ic cam"></i></div>';
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('.pg-more') || e.target.closest('.pg-menu')) return;
+        focusId = focusId === id ? null : id; applyFocus();
+      });
+      el.querySelector('.pg-more').addEventListener('click', (e) => { e.stopPropagation(); menuId = menuId === id ? null : id; applyMenus(); });
+      return el;
+    }
+    function applyFocus() { tiles.forEach((el, id) => el.classList.toggle('focus', id === focusId)); }
+    function applyMenus() { tiles.forEach((el, id) => el.classList.toggle('menu', id === menuId)); }
+    function fillMenu(el, r) {
+      const m = el.querySelector('.pg-menu');
+      const sn = Snooze.left(r.id);
+      const html = (r.handRaised ? '<button type="button" data-a="allow"><i class="fas fa-hand-paper"></i>Allow to speak</button>' : '') +
+        (r.micOn ? '<button type="button" data-a="mute"><i class="fas fa-microphone-slash"></i>Mute</button>' : '') +
+        (sn ? '<button type="button" data-a="unsnooze"><i class="fas fa-bell"></i>Undo snooze (' + sn + ')</button>' : '<button type="button" data-a="snooze"><i class="fas fa-bell-slash"></i>Snooze requests…</button>') +
+        '<button type="button" data-a="kick" class="bad"><i class="fas fa-user-slash"></i>Remove</button>';
+      if (m.dataset.sig !== html) {
+        m.dataset.sig = html; m.innerHTML = html;
+        m.querySelectorAll('button').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); act(r.id, b.dataset.a); }));
+      }
+    }
+    function act(id, a) {
+      menuId = null; applyMenus();
+      if (a === 'snooze') Snooze.openFor(id);
+      else if (a === 'unsnooze') Snooze.clear(id);
+      else if (a === 'allow') window.LCP && LCP.allow(id);
+      else if (a === 'mute') window.LCP && LCP.mute(id);
+      else if (a === 'kick') window.LCP && LCP.kick(id);
+    }
+
+    function render() {
+      if (!isOpen) { updateFab(); return; }
+      const all = rowsNow();
+      const q = query.toLowerCase().trim();
+      const now = Date.now();
+      all.forEach((r) => { if (r.handRaised && !handAt[r.id]) handAt[r.id] = now; if (!r.handRaised) delete handAt[r.id]; });
+      const order = all.slice().sort((a, b) => {
+        if (a.isHost !== b.isHost) return a.isHost ? -1 : 1;
+        if (a.handRaised !== b.handRaised) return a.handRaised ? -1 : 1;
+        if (a.handRaised && b.handRaised) return (handAt[a.id] || 0) - (handAt[b.id] || 0);
+        return String(a.name).localeCompare(String(b.name));
+      }).filter((r) => !q || String(r.name).toLowerCase().includes(q));
+      const grid = $('pgGrid');
+      const seen = new Set();
+      order.forEach((r, idx) => {
+        seen.add(r.id);
+        let el = tiles.get(r.id);
+        if (!el) { el = makeTile(r.id); tiles.set(r.id, el); }
+        el.classList.toggle('me', !!r.me);
+        const bg = 'linear-gradient(135deg,hsl(' + hue(r.name) + ' 60% 42%),hsl(' + ((hue(r.name) + 45) % 360) + ' 65% 32%))';
+        const b = el.querySelector('.pg-av b'); b.textContent = letters2(r.name) || '··'; b.style.background = bg;
+        const stream = streamFor(r), video = el.querySelector('video');
+        const showVideo = !!stream && r.camOn && hasLiveVideo(stream);
+        if (showVideo) { if (video.srcObject !== stream) video.srcObject = stream; video.classList.remove('hidden'); video.play && video.play().catch(() => {}); el.querySelector('.pg-av').style.display = 'none'; }
+        else { video.classList.add('hidden'); el.querySelector('.pg-av').style.display = ''; }
+        el.querySelector('.nm').textContent = r.me ? (r.name + ' (You)') : r.name;
+        el.querySelector('.pg-host').classList.toggle('hidden', !r.isHost);
+        const mic = el.querySelector('.mic'); mic.className = 'fas ic mic ' + (r.micOn ? 'fa-microphone' : 'fa-microphone-slash off');
+        const cam = el.querySelector('.cam'); cam.className = 'fas ic cam ' + (r.camOn ? 'fa-video' : 'fa-video-slash off');
+        const hand = el.querySelector('.pg-hand');
+        if (r.handRaised) { hand.classList.remove('hidden'); const pos = order.filter((x) => x.handRaised).findIndex((x) => x.id === r.id) + 1; hand.innerHTML = '✋<span>' + pos + '</span>'; } else hand.classList.add('hidden');
+        const sn = Snooze.left(r.id), snEl = el.querySelector('.pg-snz');
+        if (sn && host()) { snEl.classList.remove('hidden'); snEl.textContent = '⏸ ' + sn; } else snEl.classList.add('hidden');
+        const more = el.querySelector('.pg-more'); const canAct = host() && !r.me && !r.isHost;
+        more.classList.toggle('hidden', !canAct); if (canAct) fillMenu(el, r);
+        if (grid.children[idx] !== el) grid.insertBefore(el, grid.children[idx] || null);
+      });
+      tiles.forEach((el, id) => { if (!seen.has(id)) { el.remove(); tiles.delete(id); } });
+      let empty = grid.querySelector('.pg-empty');
+      if (!order.length) { if (!empty) { empty = document.createElement('div'); empty.className = 'pg-empty'; grid.appendChild(empty); } empty.textContent = q ? 'No one matches “' + query + '”' : 'Waiting for people to join…'; }
+      else if (empty) empty.remove();
+      applyFocus(); applyMenus();
+      const speaking = all.filter((r) => levelOf(r.me ? 'local' : 'peer:' + r.id) > 0.12).length;
+      $('pgStats').innerHTML = '<span class="pg-chip">' + all.length + ' in class</span>' +
+        (speaking ? '<span class="pg-chip live">🎙 ' + speaking + ' speaking</span>' : '') +
+        (all.filter((r) => r.handRaised).length ? '<span class="pg-chip hot">✋ ' + all.filter((r) => r.handRaised).length + ' hand' + (all.filter((r) => r.handRaised).length > 1 ? 's' : '') + '</span>' : '') +
+        '<span class="pg-chip">📷 ' + all.filter((r) => r.camOn).length + ' cameras</span>';
+      updateFab(all.length);
+    }
+    function pulse() {                                   // speaking rings, ~7x per second
+      if (!isOpen) return;
+      tiles.forEach((el, id) => {
+        const me = el.classList.contains('me');
+        el.classList.toggle('speaking', levelOf(me ? 'local' : 'peer:' + id) > 0.12);
+      });
+    }
+    function updateFab(n) {
+      const num = typeof n === 'number' ? n : rowsNow().length;
+      const f = $('lcPartFabN'); if (f) f.textContent = num;
+    }
+    function setSize(s) {
+      size = s; const g = $('pgGrid'); g.style.setProperty('--pg-min', SIZES[s][0]); g.style.setProperty('--pg-h', SIZES[s][1]);
+      document.querySelectorAll('#pgSize button').forEach((b) => b.classList.toggle('on', b.dataset.s === s));
+    }
+    function open() {
+      if (!live()) return;
+      isOpen = true; $('lcPartGrid').classList.add('open'); $('lcPartFab').classList.add('open', 'show');
+      try { LCP.close(); } catch (e) {}
+      $('miPartsTxt').textContent = 'Hide participants'; $('miPartsTick').textContent = 'On'; $('miParts').classList.add('is-on');
+      clearTimeout(fabTimer); render();
+    }
+    function close() {
+      isOpen = false; $('lcPartGrid').classList.remove('open'); $('lcPartFab').classList.remove('open');
+      $('miPartsTxt').textContent = 'Show participants'; $('miPartsTick').textContent = 'Off'; $('miParts').classList.remove('is-on');
+      menuId = null; showFab();
+    }
+    const toggle = () => (isOpen ? close() : open());
+
+    // ----- floating button: appears on tap, hides after 4s, drag it anywhere
+    function showFab() {
+      if (!live()) return;
+      const f = $('lcPartFab'); f.classList.add('show');
+      clearTimeout(fabTimer);
+      if (!isOpen) fabTimer = setTimeout(() => { if (!isOpen && !dragging) f.classList.remove('show'); }, 4000);
+    }
+    let dragging = false;
+    function placeFab(x, y) {
+      const f = $('lcPartFab'), w = f.offsetWidth || 42, h = f.offsetHeight || 42;
+      x = Math.max(4, Math.min(innerWidth - w - 4, x)); y = Math.max(4, Math.min(innerHeight - h - 4, y));
+      f.style.left = x + 'px'; f.style.top = y + 'px';
+    }
+    function initFab() {
+      const f = $('lcPartFab'); if (!f) return;
+      try { const p = JSON.parse(localStorage.getItem('pgFabPos') || 'null'); if (p) placeFab(p.x * innerWidth, p.y * innerHeight); } catch (e) {}
+      let sx = 0, sy = 0, ox = 0, oy = 0, moved = false, pid = null;
+      f.addEventListener('pointerdown', (e) => {
+        pid = e.pointerId; try { f.setPointerCapture(pid); } catch (x) {}
+        sx = e.clientX; sy = e.clientY; const r = f.getBoundingClientRect(); ox = r.left; oy = r.top; moved = false; dragging = true; clearTimeout(fabTimer);
+      });
+      f.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== pid) return;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (!moved && Math.hypot(dx, dy) > 6) { moved = true; f.classList.add('dragging'); }
+        if (moved) placeFab(ox + dx, oy + dy);
+      });
+      const end = (e) => {
+        if (e.pointerId !== pid) return; pid = null; dragging = false; f.classList.remove('dragging');
+        try { f.releasePointerCapture(e.pointerId); } catch (x) {}
+        if (moved) { const r = f.getBoundingClientRect(); try { localStorage.setItem('pgFabPos', JSON.stringify({ x: r.left / innerWidth, y: r.top / innerHeight })); } catch (x) {} showFab(); }
+        else toggle();
+      };
+      f.addEventListener('pointerup', end); f.addEventListener('pointercancel', end);
+      window.addEventListener('resize', () => { const r = f.getBoundingClientRect(); placeFab(r.left, r.top); });
+      const sh = shell();
+      if (sh) sh.addEventListener('pointerdown', (e) => { if (!e.target.closest('#lcPartFab')) showFab(); }, { passive: true });
+    }
+    document.addEventListener('DOMContentLoaded', () => { initFab(); $('pgSearch') && $('pgSearch').addEventListener('input', (e) => { query = e.target.value; render(); }); document.querySelectorAll('#pgSize button').forEach((b) => b.addEventListener('click', () => setSize(b.dataset.s))); setSize('m'); });
+    if (document.readyState !== 'loading') { initFab(); $('pgSearch') && $('pgSearch').addEventListener('input', (e) => { query = e.target.value; render(); }); document.querySelectorAll('#pgSize button').forEach((b) => b.addEventListener('click', () => setSize(b.dataset.s))); setSize('m'); }
+    setInterval(() => { if (isOpen) render(); else updateFab(); }, 1000);
+    setInterval(pulse, 140);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isOpen && !document.querySelector('.lc-modal.open')) close(); });
+    document.addEventListener('click', (e) => { if (menuId && !e.target.closest('.pg-menu') && !e.target.closest('.pg-more')) { menuId = null; applyMenus(); } });
+    return { open, close, toggle, render, showFab, isOpen: () => isOpen };
+  })();
+  window.PartGrid = PartGrid;
+
+  /* =====================================================  HOST AVATAR ON THE BIG DISPLAY  */
+  const StageAvatar = (function () {
+    let raf = 0, key = 'local', v = 0;
+    function info() {
+      if (host()) return { name: (user && (user.name || user.username)) || 'Host', key: 'local', present: true, self: true };
+      const hid = typeof findHostPeerId === 'function' ? findHostPeerId() : null;
+      if (hid && peerMeta[hid]) return { name: peerMeta[hid].name || 'Host', key: 'peer:' + hid, present: true };
+      return { name: '', key: null, present: false };
+    }
+    function hostCamLive() {
+      if (host()) { try { return !!isHostCamLive(); } catch (e) { return false; } }
+      try { const hid = findHostPeerId(); return !!(hid && peerHasLiveVideo(peerMeta[hid])); } catch (e) { return false; }
+    }
+    function update() {
+      const el = $('stageHostAvatar'), stage = $('mainStage'); if (!el || !stage) return;
+      let show = false; const inf = info();
+      if (live()) {
+        let fileOpen = false, monitoring = false, sharing = false;
+        try { fileOpen = isSharedFileOpen(); } catch (e) {}
+        try { monitoring = !!(focusedPeerId && !$('focusVideo').classList.contains('hidden')); } catch (e) {}
+        try { sharing = !!isScreenSharing; } catch (e) {}
+        show = !fileOpen && !monitoring && !sharing && !hostCamLive();
+        const wo = $('waitingOverlay'); if (wo && getComputedStyle(wo).display !== 'none') show = false;
+      }
+      el.classList.toggle('on', show); stage.classList.toggle('stage-avatar', show);
+      if (show) {
+        $('shaTxt').textContent = letters2(inf.name) || '··';
+        $('shaName').textContent = inf.self ? (inf.name + ' · You') : (inf.name || 'Host');
+        $('shaSub').textContent = inf.present ? 'Camera off' : 'Waiting for the host';
+        key = inf.key; if (!raf) raf = requestAnimationFrame(loop);
+      } else if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    }
+    function loop() {
+      const orb = $('shaOrb');
+      if (!orb || !$('stageHostAvatar').classList.contains('on')) { raf = 0; return; }
+      const lvl = key ? levelOf(key) : 0;
+      v = v * 0.55 + lvl * 0.45;
+      const j = v * 9;
+      orb.style.setProperty('--v', v.toFixed(3));
+      orb.style.setProperty('--jx', ((Math.random() - 0.5) * j).toFixed(1) + 'px');
+      orb.style.setProperty('--jy', ((Math.random() - 0.5) * j).toFixed(1) + 'px');
+      raf = requestAnimationFrame(loop);
+    }
+    return { update };
+  })();
+  window.StageAvatar = StageAvatar;
+  const _uhsl = window.updateHostStageLayout;
+  if (typeof _uhsl === 'function') window.updateHostStageLayout = function () { const r = _uhsl.apply(this, arguments); try { StageAvatar.update(); } catch (e) {} return r; };
+  setInterval(() => { try { StageAvatar.update(); } catch (e) {} }, 700);
+
+  /* =====================================================  SOCKET BINDING  */
+  let bound = null;
+  setInterval(() => {
+    const s = sock();
+    if (!s || bound === s || !s.on) return;
+    bound = s;
+    s.on('snooze-state', (d) => Snooze.onState(d));
+    s.on('snoozed', (d) => Snooze.onMine(d));
+    s.on('room-peers', () => { if (host()) setTimeout(() => { try { s.emit('snooze-sync', { code: activeClassCode }); } catch (e) {} }, 500); });
+    s.on('hand-raise', () => PartGrid.render());
+    s.on('room-roster', () => PartGrid.render());
+    s.on('user-joined', () => PartGrid.render());
+    s.on('user-left', () => PartGrid.render());
+    s.on('media-state', () => PartGrid.render());
+  }, 1000);
+  // when the class ends, close everything
+  let wasLive = false;
+  setInterval(() => { const l = live(); if (wasLive && !l) { try { PartGrid.close(); } catch (e) {} } wasLive = l; }, 1500);
+})();
+</script>
+
+<script id="classRecorder">
+/* ===================== CLASS RECORDER =====================
+   Records ONLY the class box. Three levels, so the Record button works on every device:
+   1) Chrome/Edge: screen capture of this tab, restricted to the class box (Element / Region Capture)
+   2) other desktop browsers: tab capture, cropped to the class box frame by frame
+   3) phones / browsers without screen capture: the class area is drawn (board, file, host video, participant tiles) and recorded
+   Shows a red REC timer while recording and downloads the video when you stop. */
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let R = null;     // active recording state
+
+  function hint(t, ms) { try { recordHint(t, ms || 6000); } catch (e) { console.log('[rec]', t); } }
+  function areaEl() { return $('classMobileCol') || $('liveClassShell'); }
+  function letters2(n) { return String(n || '').replace(/[^A-Za-z0-9\u00C0-\u024F]/g, '').slice(0, 2).toUpperCase() || '··'; }
+  const pad = (n) => String(n).padStart(2, '0');
+  const clock = (ms) => { const s = Math.floor(ms / 1000); return pad(Math.floor(s / 60)) + ':' + pad(s % 60); };
+
+  function setButton(on) {
+    const btn = $('btnRecordClass');
+    if (btn) btn.innerHTML = on ? '<i class="fas fa-stop" style="color:#f43f5e"></i><span>Stop recording</span>'
+                                : '<i class="fas fa-circle" style="color:#f43f5e"></i><span>Record</span>';
+    let chip = $('lcRecChip');
+    if (on && !chip) {
+      chip = document.createElement('button'); chip.type = 'button'; chip.id = 'lcRecChip'; chip.className = 'lc-chip'; chip.title = 'Recording - tap to stop';
+      chip.innerHTML = '● REC <b id="lcRecTime">00:00</b>'; chip.onclick = () => window.toggleClassRecording();
+      const anchor = $('lcTimer'); (anchor && anchor.parentNode ? anchor.parentNode : document.body).insertBefore(chip, anchor || null);
+    }
+    if (!on && chip) chip.remove();
+  }
+
+  // ---------------- level 3: draw the class area ----------------
+  const vidCache = new Map();
+  function videoFor(stream) {
+    if (!stream) return null;
+    let v = vidCache.get(stream.id);
+    if (!v) { v = document.createElement('video'); v.muted = true; v.playsInline = true; v.autoplay = true; v.srcObject = stream; v.play().catch(() => {}); vidCache.set(stream.id, v); }
+    return v;
+  }
+  function hasLive(stream) { try { return !!stream && stream.getVideoTracks().some((t) => t.readyState === 'live'); } catch (e) { return false; } }
+  function intrinsic(el) {
+    if (!el) return null;
+    if (el.tagName === 'VIDEO') return el.readyState >= 2 && el.videoWidth ? [el.videoWidth, el.videoHeight] : null;
+    if (el.tagName === 'CANVAS') return el.width && el.height ? [el.width, el.height] : null;
+    if (el.tagName === 'IMG') return el.naturalWidth ? [el.naturalWidth, el.naturalHeight] : null;
+    return null;
+  }
+  function contain(ctx, el, x, y, w, h, bg) {
+    ctx.fillStyle = bg || '#000'; ctx.fillRect(x, y, w, h);
+    const d = intrinsic(el); if (!d) return false;
+    const k = Math.min(w / d[0], h / d[1]); const dw = d[0] * k, dh = d[1] * k;
+    try { ctx.drawImage(el, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); return true; } catch (e) { return false; }
+  }
+  function avatar(ctx, name, cx, cy, r) {
+    let h = 0; String(name || '?').split('').forEach((c) => { h = (h * 31 + c.charCodeAt(0)) % 360; });
+    const g = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r); g.addColorStop(0, 'hsl(' + h + ' 60% 45%)'); g.addColorStop(1, 'hsl(' + ((h + 45) % 360) + ' 65% 32%)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = '800 ' + Math.round(r * 0.8) + 'px ui-monospace,Menlo,Consolas,monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(letters2(name), cx, cy + 2);
+  }
+  function drawComposite(ctx, W, H) {
+    ctx.fillStyle = '#0b1220'; ctx.fillRect(0, 0, W, H);
+    // header
+    ctx.fillStyle = '#e2e8f0'; ctx.font = '700 18px system-ui,sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText('NOA Live Class  ·  ' + (typeof activeClassCode !== 'undefined' ? activeClassCode : ''), 18, 22);
+    if (R) { ctx.fillStyle = '#ef4444'; ctx.beginPath(); ctx.arc(W - 128, 22, 6, 0, 7); ctx.fill(); ctx.fillStyle = '#e2e8f0'; ctx.font = '600 14px ui-monospace,monospace'; ctx.textAlign = 'right'; ctx.fillText('REC ' + clock(Date.now() - R.t0), W - 18, 22); }
+    const rows = (function () { try { const p = collectRosterUnique(); return p.hosts.concat(p.participants); } catch (e) { return []; } })();
+    const hostRow = rows.find((r) => r.isHost) || null;
+    const sideW = 290, mx = 14, my = 46, mw = W - sideW - mx * 2 - 6, mh = H - my - 14;
+    // main area
+    let drawn = false, label = '';
+    try {
+      if (typeof whiteboardOpen !== 'undefined' && whiteboardOpen) { drawn = contain(ctx, boardCanvas(), mx, my, mw, mh, '#ffffff'); label = 'Whiteboard'; }
+      else if (typeof isSharedFileOpen === 'function' && isSharedFileOpen()) {
+        const c = document.querySelector('#fileViewContent canvas') || document.querySelector('#fileViewContent img');
+        drawn = contain(ctx, c, mx, my, mw, mh, '#0f172a'); label = 'Shared file';
+      } else {
+        const fv = $('focusVideo'), lv = $('localVideo');
+        const src = (typeof isClassHost !== 'undefined' && isClassHost) ? lv : (fv && !fv.classList.contains('hidden') ? fv : null);
+        if (src && src.srcObject && hasLive(src.srcObject)) { drawn = contain(ctx, src, mx, my, mw, mh, '#000'); label = hostRow ? hostRow.name : 'Host'; }
+      }
+    } catch (e) {}
+    if (!drawn) {
+      ctx.fillStyle = '#0a1426'; ctx.fillRect(mx, my, mw, mh);
+      avatar(ctx, hostRow ? hostRow.name : 'Host', mx + mw / 2, my + mh / 2 - 12, Math.min(mw, mh) * 0.17);
+      ctx.fillStyle = '#e2e8f0'; ctx.font = '700 18px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(hostRow ? hostRow.name : 'Waiting for the host', mx + mw / 2, my + mh / 2 + Math.min(mw, mh) * 0.17 + 28);
+    } else if (label) { ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(mx + 8, my + mh - 30, ctx.measureText(label).width + 28, 24); ctx.fillStyle = '#fff'; ctx.font = '600 13px system-ui,sans-serif'; ctx.textAlign = 'left'; ctx.fillText(label, mx + 18, my + mh - 18); }
+    // participants column
+    const others = rows.filter((r) => !(r.isHost && hostRow && r.id === hostRow.id && drawn && label !== 'Whiteboard' && label !== 'Shared file')).slice(0, 5);
+    const th = Math.floor((mh - 8 * 4) / 5), tx = W - sideW, tw = sideW - 14;
+    others.forEach((r, i) => {
+      const y = my + i * (th + 8);
+      ctx.fillStyle = '#121c33'; ctx.fillRect(tx, y, tw, th);
+      const stream = r.me ? (typeof mediaStream !== 'undefined' ? mediaStream : null) : (peerMeta[r.id] && peerMeta[r.id].stream);
+      let ok = false;
+      if (r.camOn && hasLive(stream)) ok = contain(ctx, videoFor(stream), tx, y, tw, th, '#000');
+      if (!ok) avatar(ctx, r.name, tx + tw / 2, y + th / 2 - 8, Math.min(th * 0.3, 40));
+      ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(tx, y + th - 22, tw, 22); ctx.fillStyle = '#fff'; ctx.font = '600 12px system-ui,sans-serif'; ctx.textAlign = 'left'; ctx.fillText((r.me ? 'You' : r.name) + (r.isHost ? '  ·  HOST' : '') + (r.handRaised ? '  ✋' : ''), tx + 8, y + th - 10);
+    });
+    if (rows.length > 6) { ctx.fillStyle = '#94a3b8'; ctx.font = '600 12px system-ui,sans-serif'; ctx.textAlign = 'right'; ctx.fillText('+' + (rows.length - 6) + ' more', W - 16, H - 4); }
+  }
+
+  // ---------------- audio: everything that is heard in class ----------------
+  function buildAudio(extraTabStream) {
+    try {
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      const dest = ac.createMediaStreamDestination();
+      const hooked = new Set();
+      const hook = (stream) => {
+        if (!stream || hooked.has(stream.id)) return;
+        const t = stream.getAudioTracks(); if (!t.length) return;
+        try { ac.createMediaStreamSource(new MediaStream([t[0]])).connect(dest); hooked.add(stream.id); } catch (e) {}
+      };
+      const refresh = () => {
+        try { if (typeof mediaStream !== 'undefined' && mediaStream) hook(mediaStream); } catch (e) {}
+        if (extraTabStream) hook(extraTabStream);
+        else Object.keys(peerMeta || {}).forEach((id) => { if (peerMeta[id] && peerMeta[id].stream) hook(peerMeta[id].stream); });
+      };
+      refresh();
+      const timer = setInterval(refresh, 2000);
+      return { track: dest.stream.getAudioTracks()[0], stop: () => { clearInterval(timer); try { ac.close(); } catch (e) {} } };
+    } catch (e) { return { track: null, stop: () => {} }; }
+  }
+
+  async function start() {
+    if (typeof activeClassCode === 'undefined' || !activeClassCode) { hint('Start or join a class first.'); return; }
+    if (typeof MediaRecorder === 'undefined') { hint('This browser cannot record video. Please use Chrome, Edge or Firefox.', 9000); return; }
+    const area = areaEl();
+    const cleanups = [];
+    let videoTrack = null, tabAudioStream = null, tier = 3, W = 1280, H = 720;
+    const hasDisplay = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+
+    if (hasDisplay && area) {
+      let ds = null;
+      try {
+        hint('Choose "This tab" in the browser prompt - only the class box is recorded.', 9000);
+        try { area.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+        ds = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true, preferCurrentTab: true, selfBrowserSurface: 'include', surfaceSwitching: 'exclude' });
+        const vt = ds.getVideoTracks()[0];
+        let limited = false;
+        if (window.RestrictionTarget && vt.restrictTo) { try { await vt.restrictTo(await RestrictionTarget.fromElement(area)); limited = true; tier = 1; } catch (e) { console.warn('[rec] restrictTo', e); } }
+        if (!limited && window.CropTarget && vt.cropTo) { try { await vt.cropTo(await CropTarget.fromElement(area)); limited = true; tier = 1; } catch (e) { console.warn('[rec] cropTo', e); } }
+        if (!limited) {
+          const surf = (vt.getSettings && vt.getSettings().displaySurface) || '';
+          if (surf === 'browser') tier = 2; else { ds.getTracks().forEach((t) => t.stop()); ds = null; tier = 3; }
+        }
+        if (ds) {
+          cleanups.push(() => ds.getTracks().forEach((t) => t.stop()));
+          tabAudioStream = ds.getAudioTracks().length ? new MediaStream(ds.getAudioTracks()) : null;
+          vt.addEventListener('ended', () => { if (R) stop(); });
+          if (tier === 1) videoTrack = vt;
+          else {                                    // level 2: crop the tab frames to the class box
+            const vid = document.createElement('video'); vid.muted = true; vid.playsInline = true; vid.srcObject = ds; await vid.play();
+            await new Promise((res) => { if (vid.videoWidth) res(); else vid.onloadedmetadata = res; setTimeout(res, 2000); });
+            const kx = vid.videoWidth / Math.max(1, document.documentElement.clientWidth), ky = vid.videoHeight / Math.max(1, document.documentElement.clientHeight);
+            const r0 = area.getBoundingClientRect();
+            const cv = document.createElement('canvas'); cv.width = Math.min(1920, Math.max(320, Math.round(r0.width * kx / 2) * 2)); cv.height = Math.min(1080, Math.max(180, Math.round(r0.height * ky / 2) * 2));
+            const cx = cv.getContext('2d');
+            const iv = setInterval(() => { const r = area.getBoundingClientRect(); try { cx.drawImage(vid, r.left * kx, r.top * ky, r.width * kx, r.height * ky, 0, 0, cv.width, cv.height); } catch (e) {} }, 33);
+            cleanups.push(() => clearInterval(iv));
+            videoTrack = cv.captureStream(30).getVideoTracks()[0];
+          }
+        }
+      } catch (e) {
+        if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) { hint('Recording cancelled.', 4000); cleanups.forEach((f) => f()); return; }
+        console.warn('[rec] screen capture unavailable, drawing the class area instead', e);
+        tier = 3; ds = null;
+      }
+    }
+    if (!videoTrack) {                              // level 3
+      tier = 3;
+      const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const cx = cv.getContext('2d');
+      const iv = setInterval(() => { try { drawComposite(cx, W, H); } catch (e) {} }, 66);
+      cleanups.push(() => { clearInterval(iv); vidCache.clear(); });
+      drawComposite(cx, W, H);
+      videoTrack = cv.captureStream(15).getVideoTracks()[0];
+    }
+    const aud = buildAudio(tabAudioStream); cleanups.push(aud.stop);
+    const stream = new MediaStream([videoTrack]); if (aud.track) stream.addTrack(aud.track);
+    const types = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
+    const mime = types.find((t) => { try { return MediaRecorder.isTypeSupported(t); } catch (e) { return false; } }) || '';
+    let mr;
+    try { mr = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 3000000 } : undefined); }
+    catch (e) { cleanups.forEach((f) => f()); hint('Could not start the recorder in this browser.', 8000); return; }
+    const chunks = [];
+    mr.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+    mr.onstop = () => {
+      const t = R && R.timer; if (t) clearInterval(t);
+      cleanups.forEach((f) => { try { f(); } catch (e) {} });
+      isClassRecording = false; classMediaRecorder = null; R = null; setButton(false);
+      const type = (mr.mimeType || 'video/webm').split(';')[0];
+      if (!chunks.length) { hint('Nothing was recorded.', 5000); return; }
+      const blob = new Blob(chunks, { type }); const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'NOA-class-' + (activeClassCode || 'session') + '-' + Date.now() + (type.indexOf('mp4') >= 0 ? '.mp4' : '.webm');
+      document.body.appendChild(a); a.click();
+      setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 30000);    // not instantly: some browsers cancel the download
+      hint('Recording saved to your downloads (' + (blob.size / 1048576).toFixed(1) + ' MB).', 7000);
+    };
+    mr.start(1000);
+    R = { mr, t0: Date.now(), tier, timer: null };
+    classMediaRecorder = mr; isClassRecording = true; setButton(true);
+    R.timer = setInterval(() => {
+      const el = $('lcRecTime'); if (el) el.textContent = clock(Date.now() - R.t0);
+      if (typeof activeClassCode === 'undefined' || !activeClassCode) stop();          // class ended
+    }, 1000);
+    hint(tier === 3 ? 'Recording the class area. Keep this tab open until you stop.' : 'Recording the class box. Tap REC to stop.', 5000);
+  }
+  function stop() { if (R && R.mr && R.mr.state !== 'inactive') { try { R.mr.stop(); } catch (e) {} } }
+
+  window.toggleClassRecording = async function () { if (R) stop(); else await start(); };
 })();
 </script>
 

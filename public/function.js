@@ -1524,3 +1524,322 @@ video.addEventListener('loadedmetadata', () => {
     if (s) s.classList.toggle('hidden');
   };
 })();
+
+
+
+
+(function () {
+  // =====================================================
+  //  CONFIG
+  // =====================================================
+  const AMO_FOLDER = "AMO/";
+
+  const EXAM_FOLDER_NAMES = [
+    "SASMO EXAM",
+    "BB EXAM"
+    // add more folders here
+  ];
+
+  const MAX_IMAGES = 80;
+
+  // =====================================================
+  //  CODE
+  // =====================================================
+  const display      = document.getElementById("amo-display");
+  const hero         = document.getElementById("amo-hero");
+  const mediaWrap    = document.querySelector(".amo-media-wrap");
+  const moreBtn      = document.getElementById("amo-more-btn");
+  const gallery      = document.getElementById("amo-gallery");
+  const galleryTitle = document.getElementById("amo-gallery-title");
+  const folderGrid   = document.getElementById("amo-folder-grid");
+  const mediaGrid    = document.getElementById("amo-media-grid");
+  const closeBtn     = document.getElementById("amo-gallery-close");
+  const backBtn      = document.getElementById("amo-gallery-back");
+
+  let AMO_MEDIA = [];
+  let EXAM_FOLDERS = {};
+  let shuffleTimer = null;
+  let currentMedia = null;
+
+  // ---------- helpers ----------
+  function buildUrl(folder, filename) {
+    const cleanFolder = folder.replace(/\/+$/, "");
+    const encodedFolder = cleanFolder
+      .split("/")
+      .map(p => encodeURIComponent(p))
+      .join("/");
+    return encodedFolder + "/" + encodeURIComponent(filename);
+  }
+
+  function fileExists(url) {
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => resolve(true);
+      img.onerror = () => {
+        const video = document.createElement("video");
+        video.preload = "metadata";
+        video.muted = true;
+        video.onloadedmetadata = () => { video.src = ""; resolve(true); };
+        video.onerror = () => resolve(false);
+        video.src = url;
+      };
+      img.src = url + (url.includes("?") ? "&" : "?") + "t=" + Date.now();
+    });
+  }
+
+  async function scanFolder(folderName) {
+    const found = [];
+    console.log(`Scanning: ${folderName}`);
+
+    for (let i = 1; i <= MAX_IMAGES; i++) {
+      // FIXED: clean template strings, no \( or spaces
+      const candidates = [
+        `img${i}.jpeg`, `img${i}.jpg`, `img${i}.png`,
+        `img${i}.webp`, `img${i}.gif`,
+        `img${i}.mp4`, `img${i}.webm`
+      ];
+
+      for (const name of candidates) {
+        const url = buildUrl(folderName, name);
+        if (await fileExists(url)) {
+          const isVideo = /\.(mp4|webm)$/i.test(name);
+          found.push({ src: url, type: isVideo ? "video" : "image" });
+          console.log(`  ✓ ${name}`);
+          break;
+        }
+      }
+    }
+    return found;
+  }
+
+  // ---------- AMO load ----------
+  async function loadAMO() {
+    const specialUrl = buildUrl(AMO_FOLDER, "AMO.png");
+    if (await fileExists(specialUrl)) {
+      AMO_MEDIA.push({ src: specialUrl, type: "image" });
+    }
+    const scanned = await scanFolder(AMO_FOLDER);
+    AMO_MEDIA = AMO_MEDIA.concat(scanned);
+
+    const seen = new Set();
+    AMO_MEDIA = AMO_MEDIA.filter(m => {
+      if (seen.has(m.src)) return false;
+      seen.add(m.src);
+      return true;
+    });
+  }
+
+  // ---------- Hero ----------
+  function showMedia(item) {
+    if (!item) return;
+    currentMedia = item;
+    const oldVideo = mediaWrap.querySelector("video");
+    if (oldVideo) oldVideo.remove();
+
+    if (item.type === "video") {
+      hero.style.display = "none";
+      const v = document.createElement("video");
+      v.src = item.src;
+      v.muted = true;
+      v.loop = true;
+      v.playsInline = true;
+      v.autoplay = true;
+      v.className = "amo-hero";
+      mediaWrap.appendChild(v);
+      v.play().catch(() => {});
+    } else {
+      hero.style.display = "block";
+      hero.src = item.src;
+    }
+  }
+
+  function startShuffle() {
+    if (AMO_MEDIA.length < 2) return;
+    clearInterval(shuffleTimer);
+    shuffleTimer = setInterval(() => {
+      let next;
+      do {
+        next = AMO_MEDIA[Math.floor(Math.random() * AMO_MEDIA.length)];
+      } while (next.src === currentMedia?.src && AMO_MEDIA.length > 1);
+      showMedia(next);
+    }, 2000);
+  }
+
+  // ---------- Gallery navigation ----------
+  function openGallery() {
+    clearInterval(shuffleTimer);
+    gallery.classList.remove("hidden");
+    showFolderLevel();
+  }
+
+  function closeGallery() {
+    gallery.classList.add("hidden");
+    mediaGrid.classList.add("hidden");
+    folderGrid.style.display = "";
+    if (backBtn) backBtn.classList.add("hidden");
+    startShuffle();
+  }
+
+  function showFolderLevel() {
+    galleryTitle.textContent = "EXAM FOLDERS";
+    folderGrid.innerHTML = "";
+    mediaGrid.classList.add("hidden");
+    folderGrid.style.display = "grid";
+    if (backBtn) backBtn.classList.add("hidden");
+
+    Object.keys(EXAM_FOLDERS).forEach(name => {
+      const media = EXAM_FOLDERS[name];
+      const card = document.createElement("div");
+      card.className = "amo-folder-card";
+
+      const thumb = media.find(m => m.type === "image");
+      if (thumb) {
+        const img = document.createElement("img");
+        img.src = thumb.src;
+        img.className = "folder-thumb";
+        card.appendChild(img);
+      }
+
+      const label = document.createElement("div");
+      label.className = "folder-name";
+      label.textContent = name;
+      card.appendChild(label);
+
+      card.addEventListener("click", () => openFolder(name));
+      folderGrid.appendChild(card);
+    });
+  }
+
+  function openFolder(folderName) {
+    const media = EXAM_FOLDERS[folderName] || [];
+    galleryTitle.textContent = folderName;
+    folderGrid.style.display = "none";
+    mediaGrid.classList.remove("hidden");
+    mediaGrid.innerHTML = "";
+    if (backBtn) backBtn.classList.remove("hidden");
+
+    // Size classes for varied look
+    const sizes = ["", "size-large", "size-tall", "size-wide", "size-small", "", "size-tall", ""];
+
+    media.forEach((item, index) => {
+      const el = document.createElement("div");
+      el.className = "amo-media-item " + sizes[index % sizes.length];
+
+      if (item.type === "video") {
+        const v = document.createElement("video");
+        v.src = item.src;
+        v.muted = true;
+        v.loop = true;
+        v.playsInline = true;
+        v.preload = "metadata";
+        el.appendChild(v);
+
+        const io = new IntersectionObserver(entries => {
+          entries.forEach(e => {
+            if (e.isIntersecting) v.play().catch(() => {});
+            else v.pause();
+          });
+        }, { threshold: 0.4 });
+        io.observe(v);
+      } else {
+        const img = document.createElement("img");
+        img.src = item.src;
+        img.loading = "lazy";
+        el.appendChild(img);
+      }
+
+      el.addEventListener("click", () => openLightbox(item));
+      mediaGrid.appendChild(el);
+    });
+  }
+
+  // ---------- Lightbox ----------
+  function openLightbox(item) {
+    let box = document.querySelector(".amo-lightbox");
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "amo-lightbox";
+      box.innerHTML = `
+        <button class="amo-lightbox-close">✕</button>
+        <div class="amo-lightbox-content"></div>
+      `;
+      document.body.appendChild(box);
+
+      box.querySelector(".amo-lightbox-close").addEventListener("click", closeLightbox);
+      box.addEventListener("click", e => {
+        if (e.target === box) closeLightbox();
+      });
+    }
+
+    const content = box.querySelector(".amo-lightbox-content");
+    content.innerHTML = "";
+
+    if (item.type === "video") {
+      const v = document.createElement("video");
+      v.src = item.src;
+      v.controls = true;
+      v.autoplay = true;
+      v.playsInline = true;
+      content.appendChild(v);
+    } else {
+      const img = document.createElement("img");
+      img.src = item.src;
+      content.appendChild(img);
+    }
+
+    box.classList.add("active");
+    document.body.style.overflow = "hidden";
+  }
+
+  function closeLightbox() {
+    const box = document.querySelector(".amo-lightbox");
+    if (box) {
+      box.classList.remove("active");
+      const video = box.querySelector("video");
+      if (video) video.pause();
+    }
+    document.body.style.overflow = "";
+  }
+
+  // ---------- Events ----------
+  if (display) display.addEventListener("click", openGallery);
+  if (moreBtn) moreBtn.addEventListener("click", e => {
+    e.stopPropagation();
+    openGallery();
+  });
+  if (closeBtn) closeBtn.addEventListener("click", closeGallery);
+  if (backBtn) backBtn.addEventListener("click", showFolderLevel);
+
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") {
+      if (document.querySelector(".amo-lightbox.active")) {
+        closeLightbox();
+      } else if (!gallery.classList.contains("hidden")) {
+        closeGallery();
+      }
+    }
+  });
+
+  // ---------- BOOT ----------
+  (async function init() {
+    console.log("%cAMO Enhanced Gallery starting...", "color:#0ff");
+    await loadAMO();
+
+    if (AMO_MEDIA.length === 0) {
+      console.error("No media found in AMO folder");
+      return;
+    }
+
+    showMedia(AMO_MEDIA[0]);
+    setTimeout(startShuffle, 4000);
+
+    EXAM_FOLDERS["AMO"] = AMO_MEDIA;
+
+    for (const name of EXAM_FOLDER_NAMES) {
+      const media = await scanFolder(name);
+      if (media.length) EXAM_FOLDERS[name] = media;
+    }
+
+    console.log("Ready →", Object.keys(EXAM_FOLDERS));
+  })();
+})();
