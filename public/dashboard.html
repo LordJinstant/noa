@@ -1756,6 +1756,28 @@
     #lcRecChip{background:#dc2626!important;color:#fff!important;animation:lcRecPulse 1.4s ease-in-out infinite;cursor:pointer}
     @keyframes lcRecPulse{50%{opacity:.65}}
     @media(max-width:700px){#lcPartGrid{left:6px;right:6px;top:58px;bottom:84px}#pgSearch{width:110px}.pg-tile.focus{grid-column:span 2;grid-row:span 2}}
+
+    /* ================= SCHEDULE A CLASS ================= */
+    .sc-cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+    .sc-day{aspect-ratio:1;border-radius:12px;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center;position:relative;cursor:pointer;border:1.5px solid transparent;background:transparent;color:#0f172a}
+    .sc-day:hover:not(.dis):not(.sel){background:#ecfdf5}
+    .sc-day.dis{color:#cbd5e1;cursor:not-allowed}
+    .sc-day.out{opacity:.4}
+    .sc-day.today{border-color:#19A975}
+    .sc-day.sel{background:#19A975;color:#fff}
+    .sc-day.dot::after{content:'';width:5px;height:5px;border-radius:50%;background:#f59e0b;position:absolute;bottom:4px}
+    .sc-day.sel.dot::after{background:#fff}
+    #scTabForm.on,#scTabList.on{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.15);color:#0f172a}
+    .sc-card{border:1px solid #e2e8f0;border-radius:18px;padding:14px 16px;background:#fff}
+    .sc-card.live{border-color:#19A975;box-shadow:0 0 0 3px rgba(25,169,117,.15)}
+    .sc-chip{display:inline-block;font-size:10px;font-weight:700;padding:2px 8px;border-radius:99px;background:#f1f5f9;color:#475569}
+    .sc-chip.g{background:#d1fae5;color:#047857}.sc-chip.a{background:#fef3c7;color:#b45309}.sc-chip.r{background:#fee2e2;color:#b91c1c}.sc-chip.p{background:#ede9fe;color:#6d28d9}
+    .sc-act{font-size:12px;font-weight:600;padding:6px 11px;border-radius:10px;background:#f1f5f9;color:#334155}
+    .sc-act:hover{background:#e2e8f0}.sc-act.pri{background:#19A975;color:#fff}.sc-act.bad{background:#fef2f2;color:#dc2626}
+    #scheduleModal .hidden,#schedReady .hidden{display:none!important}
+    /* the Start Class popup can grow (schedule list): scroll instead of clipping, and stay centred when it fits */
+    #waitingOverlay{overflow-y:auto;justify-content:flex-start!important}
+    #waitingOverlay > #codeSetupPanel{margin-block:auto}
   </style>
 </head>
 <body class="bg-slate-50 text-slate-800">
@@ -2095,6 +2117,13 @@
                       </div>
                       <p class="text-[11px] text-slate-400 mb-3 text-left leading-relaxed">Share <strong class="text-slate-300">code + port</strong> or a <strong class="text-slate-300">copy link</strong>. Joiners enter live immediately — no waiting room.</p>
                       <button onclick="startClassWithCode()" class="w-full py-3 rounded-xl bg-brand font-semibold hover:opacity-90">Start Class &amp; Open Camera</button>
+                      <div id="schedPopupBox" class="mt-3 pt-3 border-t border-slate-700">
+                        <button type="button" onclick="ScheduleUI.openNew()" class="w-full py-2.5 rounded-xl bg-slate-700 text-sm font-semibold hover:bg-slate-600"><i class="far fa-calendar-plus mr-1"></i> Schedule a class</button>
+                        <div id="schedMini" class="hidden mt-3 text-left">
+                          <div class="flex items-center justify-between mb-1.5"><p class="text-[11px] uppercase font-semibold tracking-wide text-slate-400">Your scheduled classes <span id="schedMiniCount" class="ml-1 bg-slate-700 rounded-full px-1.5"></span></p><button type="button" onclick="ScheduleUI.openList()" class="text-[11px] text-emerald-400 font-semibold">Manage</button></div>
+                          <div id="schedMiniList" class="space-y-1.5 max-h-36 overflow-y-auto pr-0.5"></div>
+                        </div>
+                      </div>
                     </div>
                     <div id="waitingAfterStart" class="hidden"></div>
                   </div>
@@ -2464,6 +2493,10 @@
             <input id="joinPort" type="number" min="1" max="65535" placeholder="Class port (same number as host)" class="w-full px-4 py-3 rounded-2xl border border-slate-200 text-center text-lg font-mono focus:ring-2 focus:ring-amber-300 mb-4">
             <button onclick="joinClass()" class="w-full py-3 rounded-2xl bg-brand text-white font-semibold hover:opacity-90">Join Now</button>
             <p class="text-xs text-slate-400 mt-4">Code + port must match the host. No fixed server port is required.</p>
+            <div id="studentUpcoming" class="hidden mt-6 pt-5 border-t border-slate-100 text-left">
+              <p class="text-xs font-bold uppercase tracking-wide text-slate-400 mb-2"><i class="far fa-calendar-alt mr-1"></i>Upcoming classes</p>
+              <div id="studentUpcomingList" class="space-y-2"></div>
+            </div>
           </div>
         </section>
 
@@ -6164,9 +6197,10 @@ async function startClassWithCode() {
     const res = await fetch('/api/classes/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-      body: JSON.stringify({ code, title, port, durationMinutes })
+      body: JSON.stringify({ code, title, port, durationMinutes, scheduleId: window.__pendingScheduleId || undefined })
     });
     const data = await res.json();
+    window.__pendingScheduleId = null;
     if (!res.ok) throw new Error(data.msg || 'Could not start class');
     activeClassCode = data.code;
     activeClassPort = data.port != null ? Number(data.port) : port;
@@ -6205,7 +6239,8 @@ async function startClassWithCode() {
     renderRosterList();
     // Ensure host staff message channel exists for in-class Msg button
     try { resolveHostMessageChannel(); } catch (e) {}
-  } catch (err) { alert(err.message); }
+    try { if (window.ScheduleUI) ScheduleUI.afterStart(data); } catch (e) {}
+  } catch (err) { window.__pendingScheduleId = null; alert(err.message); }
 }
 
 function isLiveInClass() {
@@ -10735,6 +10770,122 @@ document.addEventListener('DOMContentLoaded', () => {
   </div>
 </div>
 
+<!-- ================= SCHEDULE A CLASS: window ================= -->
+<div id="scheduleModal" class="hidden fixed inset-0 z-[660] bg-black/60 flex items-center justify-center p-3 sm:p-6" onclick="if(event.target===this)ScheduleUI.close()">
+  <div class="bg-white rounded-3xl w-full max-w-5xl max-h-[94vh] flex flex-col shadow-2xl overflow-hidden">
+    <div class="flex items-center gap-3 px-5 py-4 border-b border-slate-100">
+      <div class="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center"><i class="far fa-calendar-alt"></i></div>
+      <div class="min-w-0 flex-1">
+        <h3 id="scTitleBar" class="font-bold text-lg leading-tight">Schedule a class</h3>
+        <p class="text-xs text-slate-500">Book it ahead of time. It opens by itself when the time arrives.</p>
+      </div>
+      <div class="hidden sm:flex bg-slate-100 rounded-xl p-1 text-xs font-semibold">
+        <button type="button" id="scTabForm" onclick="ScheduleUI.show('form')" class="px-3 py-1.5 rounded-lg">Schedule</button>
+        <button type="button" id="scTabList" onclick="ScheduleUI.show('list')" class="px-3 py-1.5 rounded-lg">My scheduled classes <span id="scTabCount" class="ml-1 bg-emerald-600 text-white rounded-full px-1.5">0</span></button>
+      </div>
+      <button type="button" onclick="ScheduleUI.close()" class="w-9 h-9 rounded-xl hover:bg-slate-100 text-slate-500" title="Close"><i class="fas fa-times"></i></button>
+    </div>
+    <div class="sm:hidden flex gap-2 px-4 pt-3 text-xs font-semibold">
+      <button type="button" onclick="ScheduleUI.show('form')" class="flex-1 py-2 rounded-xl bg-slate-100">Schedule</button>
+      <button type="button" onclick="ScheduleUI.show('list')" class="flex-1 py-2 rounded-xl bg-slate-100">My classes</button>
+    </div>
+
+    <!-- form view -->
+    <div id="scViewForm" class="flex-1 overflow-y-auto p-5">
+      <div class="grid md:grid-cols-[minmax(280px,340px)_1fr] gap-6">
+        <div>
+          <div class="sc-cal rounded-2xl border border-slate-200 p-3">
+            <div class="flex items-center justify-between mb-2">
+              <button type="button" onclick="ScheduleUI.month(-1)" class="w-8 h-8 rounded-lg hover:bg-slate-100"><i class="fas fa-chevron-left text-xs"></i></button>
+              <b id="scMonthLabel" class="text-sm"></b>
+              <button type="button" onclick="ScheduleUI.month(1)" class="w-8 h-8 rounded-lg hover:bg-slate-100"><i class="fas fa-chevron-right text-xs"></i></button>
+            </div>
+            <div class="sc-cal-grid text-[10px] font-bold text-slate-400 text-center mb-1"><span>SUN</span><span>MON</span><span>TUE</span><span>WED</span><span>THU</span><span>FRI</span><span>SAT</span></div>
+            <div id="scCalGrid" class="sc-cal-grid"></div>
+            <div class="flex items-center justify-between mt-2 text-[10px] text-slate-400"><span><span class="inline-block w-2 h-2 rounded-full bg-amber-400 mr-1"></span>you have a class</span><button type="button" onclick="ScheduleUI.today()" class="text-emerald-600 font-semibold">Today</button></div>
+          </div>
+          <div class="grid grid-cols-2 gap-3 mt-4">
+            <label class="block"><span class="text-[11px] font-semibold text-slate-500">Start time</span>
+              <input id="scTime" type="time" oninput="ScheduleUI.refresh()" class="mt-1 w-full px-3 py-2.5 rounded-xl border border-slate-200"></label>
+            <label class="block"><span class="text-[11px] font-semibold text-slate-500">Duration</span>
+              <select id="scDuration" onchange="ScheduleUI.refresh()" class="mt-1 w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white">
+                <option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60" selected>1 hour</option>
+                <option value="90">1.5 hours</option><option value="120">2 hours</option><option value="180">3 hours</option><option value="240">4 hours</option><option value="0">No limit</option>
+              </select></label>
+          </div>
+          <div id="scSummary" class="mt-3 text-sm rounded-2xl bg-emerald-50 text-emerald-800 px-4 py-3 font-medium"></div>
+          <div id="scWarn" class="hidden mt-2 text-xs rounded-xl bg-amber-50 text-amber-800 px-3 py-2"></div>
+        </div>
+        <div class="space-y-3">
+          <label class="block"><span class="text-[11px] font-semibold text-slate-500">Class title</span>
+            <input id="scTitle" maxlength="100" placeholder="e.g. Algebra revision - Chapter 4" class="mt-1 w-full px-4 py-2.5 rounded-xl border border-slate-200"></label>
+          <label class="block"><span class="text-[11px] font-semibold text-slate-500">Agenda / notes <span class="font-normal">(optional, shared in the invite)</span></span>
+            <textarea id="scAgenda" rows="2" maxlength="1000" placeholder="What will you cover? What should students bring?" class="mt-1 w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm"></textarea></label>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="block"><span class="text-[11px] font-semibold text-slate-500">Class code</span>
+              <div class="mt-1 flex gap-2"><input id="scCode" maxlength="24" placeholder="Auto" class="min-w-0 flex-1 px-3 py-2.5 rounded-xl border border-slate-200 font-mono text-sm uppercase"><button type="button" onclick="ScheduleUI.genCode()" class="px-3 rounded-xl border border-slate-200 text-xs font-semibold hover:bg-slate-50">Gen</button></div></label>
+            <label class="block"><span class="text-[11px] font-semibold text-slate-500">Class port</span>
+              <div class="mt-1 flex gap-2"><input id="scPort" type="number" min="1" max="65535" placeholder="Auto" class="min-w-0 flex-1 px-3 py-2.5 rounded-xl border border-slate-200 font-mono text-sm"><button type="button" onclick="ScheduleUI.genPort()" class="px-3 rounded-xl border border-slate-200 text-xs font-semibold hover:bg-slate-50">Port</button></div></label>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="block"><span class="text-[11px] font-semibold text-slate-500">Repeat</span>
+              <select id="scRepeat" onchange="ScheduleUI.refresh()" class="mt-1 w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white">
+                <option value="none">Does not repeat</option><option value="daily">Every day</option><option value="weekdays">Every weekday (Mon-Fri)</option><option value="weekly">Every week</option><option value="monthly">Every month</option>
+              </select></label>
+            <label class="block"><span class="text-[11px] font-semibold text-slate-500">Remind me</span>
+              <select id="scReminder" class="mt-1 w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white">
+                <option value="0">No reminder</option><option value="5">5 minutes before</option><option value="10" selected>10 minutes before</option><option value="15">15 minutes before</option><option value="30">30 minutes before</option><option value="60">1 hour before</option><option value="1440">1 day before</option>
+              </select></label>
+          </div>
+          <label id="scUntilWrap" class="hidden block"><span class="text-[11px] font-semibold text-slate-500">Repeat until <span class="font-normal">(optional)</span></span>
+            <input id="scUntil" type="date" class="mt-1 w-full px-3 py-2.5 rounded-xl border border-slate-200"></label>
+          <div class="rounded-2xl border border-slate-200 divide-y divide-slate-100">
+            <p class="px-4 py-2 text-[11px] font-bold uppercase tracking-wide text-slate-400">Class settings</p>
+            <label class="flex items-center gap-3 px-4 py-2.5 text-sm cursor-pointer"><input type="checkbox" id="scAutoOpen" checked class="w-4 h-4 accent-emerald-600"><span class="flex-1"><b>Open the class automatically</b><br><span class="text-xs text-slate-500">The room is created at the start time so students can join. Turn off to use this as a reminder only.</span></span></label>
+            <label class="flex items-center gap-3 px-4 py-2.5 text-sm cursor-pointer"><input type="checkbox" id="scBoard" class="w-4 h-4 accent-emerald-600"><span class="flex-1"><b>Let students draw on the board</b><br><span class="text-xs text-slate-500">Board permission is switched on when you start.</span></span></label>
+            <label class="flex items-center gap-3 px-4 py-2.5 text-sm cursor-pointer"><input type="checkbox" id="scChat" checked class="w-4 h-4 accent-emerald-600"><span class="flex-1"><b>Class chat on</b><br><span class="text-xs text-slate-500">Off = chat is locked at the start (you can unlock it any time).</span></span></label>
+            <label class="flex items-center gap-3 px-4 py-2.5 text-sm cursor-pointer"><input type="checkbox" id="scReact" checked class="w-4 h-4 accent-emerald-600"><span class="flex-1"><b>Emoji reactions on</b></span></label>
+            <label class="flex items-center gap-3 px-4 py-2.5 text-sm cursor-pointer"><input type="checkbox" id="scRecord" class="w-4 h-4 accent-emerald-600"><span class="flex-1"><b>Record automatically</b><br><span class="text-xs text-slate-500">Starts recording the class area when you start (the file downloads when the class ends).</span></span></label>
+          </div>
+          <p id="scErr" class="text-sm text-red-600"></p>
+          <div class="flex flex-wrap gap-2 pt-1">
+            <button type="button" id="scSave" onclick="ScheduleUI.save()" class="flex-1 min-w-[150px] py-3 rounded-xl bg-[#19A975] text-white font-semibold hover:opacity-90">Schedule class</button>
+            <button type="button" id="scDelete" onclick="ScheduleUI.askDelete(ScheduleUI.editingId())" class="hidden px-4 py-3 rounded-xl bg-red-50 text-red-600 font-semibold">Delete</button>
+            <button type="button" onclick="ScheduleUI.close()" class="px-5 py-3 rounded-xl border font-semibold">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- list view -->
+    <div id="scViewList" class="hidden flex-1 overflow-y-auto p-5">
+      <div id="scNotice" class="hidden mb-4 rounded-2xl bg-emerald-50 text-emerald-800 px-4 py-3 text-sm font-medium"></div>
+      <div class="flex items-center justify-between mb-3">
+        <h4 class="font-bold">Your scheduled classes</h4>
+        <button type="button" onclick="ScheduleUI.openNew()" class="px-4 py-2 rounded-xl bg-[#19A975] text-white text-sm font-semibold"><i class="fas fa-plus mr-1"></i>New</button>
+      </div>
+      <div id="scUpcoming" class="space-y-3"></div>
+      <details id="scPastWrap" class="mt-6 hidden"><summary class="text-sm font-semibold text-slate-500 cursor-pointer">Past classes</summary><div id="scPast" class="space-y-2 mt-3"></div></details>
+    </div>
+
+    <div id="scConfirm" class="hidden absolute inset-0 bg-black/40 flex items-center justify-center p-4"><div class="bg-white rounded-2xl p-5 w-full max-w-sm shadow-2xl" id="scConfirmBox"></div></div>
+  </div>
+</div>
+
+<!-- host: your class is ready -->
+<div id="schedReady" class="hidden fixed inset-0 z-[670] bg-black/60 flex items-center justify-center p-4">
+  <div class="bg-white rounded-3xl p-6 w-full max-w-sm text-center shadow-2xl">
+    <div class="w-14 h-14 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-2xl mb-3"><i class="fas fa-bell"></i></div>
+    <h3 class="text-lg font-bold">It's time for your class</h3>
+    <p id="srTitle" class="text-slate-600 text-sm mt-1"></p>
+    <p class="text-xs text-slate-500 mt-2">The class is open and students can join. Starting automatically in <b id="srCount">15</b>s.</p>
+    <div class="flex gap-2 mt-4">
+      <button type="button" onclick="ScheduleUI.readyLater()" class="flex-1 py-2.5 rounded-xl border font-semibold text-sm">Not yet</button>
+      <button type="button" onclick="ScheduleUI.readyStart()" class="flex-1 py-2.5 rounded-xl bg-[#19A975] text-white font-semibold text-sm">Start now</button>
+    </div>
+  </div>
+</div>
+
 <!-- ================= CO-STAFF: modal + team panel markup ================= -->
 <div id="coStaffModal" class="hidden fixed inset-0 z-[650] bg-black/60 flex items-center justify-center p-4" onclick="if(event.target===this)CoStaffUI.closeModal()">
   <div class="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl max-h-[92vh] overflow-y-auto">
@@ -12321,7 +12472,7 @@ window.CoStaffUI = (function () {
     } catch (e) { return { track: null, stop: () => {} }; }
   }
 
-  async function start() {
+  async function start(opts) {
     if (typeof activeClassCode === 'undefined' || !activeClassCode) { hint('Start or join a class first.'); return; }
     if (typeof MediaRecorder === 'undefined') { hint('This browser cannot record video. Please use Chrome, Edge or Firefox.', 9000); return; }
     const area = areaEl();
@@ -12329,7 +12480,7 @@ window.CoStaffUI = (function () {
     let videoTrack = null, tabAudioStream = null, tier = 3, W = 1280, H = 720;
     const hasDisplay = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 
-    if (hasDisplay && area) {
+    if (hasDisplay && area && !(opts && opts.compose)) {
       let ds = null;
       try {
         hint('Choose "This tab" in the browser prompt - only the class box is recorded.', 9000);
@@ -12407,6 +12558,331 @@ window.CoStaffUI = (function () {
   function stop() { if (R && R.mr && R.mr.state !== 'inactive') { try { R.mr.stop(); } catch (e) {} } }
 
   window.toggleClassRecording = async function () { if (R) stop(); else await start(); };
+  window.autoStartClassRecording = async function () { if (!R) await start({ compose: true }); };
+})();
+</script>
+
+<script id="scheduleUI">
+/* ===================== SCHEDULE A CLASS =====================
+   Calendar-based booking window, saved classes list (edit / duplicate / copy invite / skip / delete / start now),
+   reminders, the automatic "your class is ready" prompt, and the students' upcoming-classes list. */
+window.ScheduleUI = (function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const pad = (n) => String(n).padStart(2, '0');
+  let data = { upcoming: [], past: [] }, skew = 0, loaded = false;
+  let viewName = 'form', editId = null, cursor = null, selected = null;      // cursor = first of the shown month, selected = Date at 00:00
+  let readyRow = null, readyTimer = null, readyLeft = 0;
+  const dismissed = {};
+
+  const canHost = () => { try { return typeof canHostClass === 'function' && canHostClass(); } catch (e) { return false; } };
+  const nowMs = () => Date.now() + skew;
+  async function api(path, opt) {
+    const o = opt || {};
+    const r = await fetch(path, Object.assign({}, o, { headers: Object.assign({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, o.headers || {}) }));
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.msg || 'Something went wrong');
+    return j;
+  }
+  function hint(t, ms) { try { recordHint(t, ms || 5000); } catch (e) { console.log(t); } }
+
+  // ---------- formatting
+  const fDate = (d) => d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+  const fTime = (d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  function rel(ms) {
+    const a = Math.abs(ms), m = Math.round(a / 60000), h = Math.round(a / 3600000), d = Math.round(a / 86400000);
+    const t = a < 90000 ? 'a moment' : m < 60 ? m + ' min' : h < 36 ? h + ' hr' : d + ' days';
+    return ms >= 0 ? 'in ' + t : t + ' ago';
+  }
+  const REPEAT_TXT = { none: '', daily: 'Every day', weekdays: 'Every weekday', weekly: 'Every week', monthly: 'Every month' };
+  function rangeTxt(r) {
+    const s = new Date(r.start); let t = fDate(s) + ' · ' + fTime(s);
+    if (r.durationMin > 0) t += ' – ' + fTime(new Date(s.getTime() + r.durationMin * 60000));
+    return t;
+  }
+  function inviteText(r) {
+    let link = ''; try { link = buildClassInviteLink(r.code, r.port); } catch (e) {}
+    return '📚 ' + r.title + '\n🗓 ' + rangeTxt(r) + (r.repeat !== 'none' ? ' (' + REPEAT_TXT[r.repeat].toLowerCase() + ')' : '') +
+      '\n🔑 Class code: ' + r.code + '  ·  Port: ' + r.port + (link ? '\n🔗 ' + link : '') + (r.agenda ? '\n\nAgenda: ' + r.agenda : '') + '\n\nJoin from the NOA dashboard → Join Class.';
+  }
+  async function copy(text, msg) { try { await navigator.clipboard.writeText(text); hint(msg || 'Copied', 2500); } catch (e) { hint('Could not copy - select and copy manually', 4000); } }
+
+  // ---------- loading
+  async function load() {
+    if (!canHost() || !token) return;
+    try {
+      const j = await api('/api/schedules/mine');
+      data = { upcoming: j.upcoming || [], past: j.past || [] };
+      skew = Date.parse(j.serverNow) - Date.now(); loaded = true;
+      renderMini(); renderList(); renderCal(); updateSummary(); checkDue();
+    } catch (e) { console.warn('[schedule] load', e.message); }
+  }
+
+  // ---------- window
+  function modal(on) { $('scheduleModal').classList.toggle('hidden', !on); }
+  function show(v) {
+    viewName = v;
+    $('scViewForm').classList.toggle('hidden', v !== 'form'); $('scViewList').classList.toggle('hidden', v !== 'list');
+    ['scTabForm', 'scTabList'].forEach((id) => $(id).classList.toggle('on', (id === 'scTabForm') === (v === 'form')));
+    $('scTitleBar').textContent = v === 'list' ? 'Your scheduled classes' : (editId ? 'Edit scheduled class' : 'Schedule a class');
+    if (v === 'list') renderList();
+  }
+  function close() { modal(false); $('scConfirm').classList.add('hidden'); }
+  function openList(notice) { if (!canHost()) return; modal(true); show('list'); notice ? setNotice(notice) : setNotice(''); load(); }
+  function setNotice(t) { const n = $('scNotice'); n.textContent = t || ''; n.classList.toggle('hidden', !t); }
+  function nextQuarter() { const d = new Date(Date.now() + 15 * 60000); d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15, 0, 0); return d; }
+  function openNew(prefill) {
+    if (!canHost()) { alert('Only approved staff and administrators can schedule a class.'); return; }
+    editId = null;
+    const p = prefill || {};
+    const base = p.start ? new Date(p.start) : nextQuarter();
+    selected = new Date(base.getFullYear(), base.getMonth(), base.getDate()); cursor = new Date(selected.getFullYear(), selected.getMonth(), 1);
+    $('scTime').value = pad(base.getHours()) + ':' + pad(base.getMinutes());
+    fill({ title: p.title || '', agenda: p.agenda || '', durationMin: p.durationMin != null ? p.durationMin : 60, repeat: p.repeat || 'none', repeatUntil: p.repeatUntil || '',
+      reminderMin: p.reminderMin != null ? p.reminderMin : 10, code: '', port: '', autoOpen: p.autoOpen !== false,
+      settings: p.settings || { board: false, chat: true, reactions: true, record: false } });
+    $('scSave').textContent = 'Schedule class'; $('scDelete').classList.add('hidden'); $('scErr').textContent = '';
+    modal(true); show('form'); renderCal(); updateSummary(); if (!loaded) load();
+    setTimeout(() => $('scTitle').focus(), 80);
+  }
+  function openEdit(id) {
+    const r = data.upcoming.find((x) => x.id === id); if (!r) return;
+    if (r.status !== 'scheduled') { hint('This class is already open - it can no longer be edited.'); return; }
+    editId = id; const d = new Date(r.start);
+    selected = new Date(d.getFullYear(), d.getMonth(), d.getDate()); cursor = new Date(selected.getFullYear(), selected.getMonth(), 1);
+    $('scTime').value = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    fill(r);
+    $('scSave').textContent = 'Save changes'; $('scDelete').classList.remove('hidden'); $('scErr').textContent = '';
+    modal(true); show('form'); renderCal(); updateSummary();
+  }
+  function fill(r) {
+    $('scTitle').value = r.title || ''; $('scAgenda').value = r.agenda || '';
+    const dur = $('scDuration'); const v = String(r.durationMin);
+    if (![...dur.options].some((o) => o.value === v)) { const o = document.createElement('option'); o.value = v; o.textContent = v + ' minutes'; dur.appendChild(o); }
+    dur.value = v;
+    $('scRepeat').value = r.repeat || 'none'; $('scUntil').value = r.repeatUntil || ''; $('scReminder').value = String(r.reminderMin != null ? r.reminderMin : 10);
+    $('scCode').value = r.code || ''; $('scPort').value = r.port || '';
+    $('scAutoOpen').checked = r.autoOpen !== false;
+    const s = r.settings || {}; $('scBoard').checked = !!s.board; $('scChat').checked = s.chat !== false; $('scReact').checked = s.reactions !== false; $('scRecord').checked = !!s.record;
+    $('scUntilWrap').classList.toggle('hidden', (r.repeat || 'none') === 'none');
+  }
+
+  // ---------- calendar
+  function dayKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function renderCal() {
+    if (!cursor) return;
+    const y = cursor.getFullYear(), m = cursor.getMonth();
+    $('scMonthLabel').textContent = cursor.toLocaleDateString([], { month: 'long', year: 'numeric' });
+    const first = new Date(y, m, 1), start = new Date(y, m, 1 - first.getDay());
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const busy = new Set(data.upcoming.filter((r) => r.id !== editId).map((r) => dayKey(new Date(r.start))));
+    let html = '';
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+      const cls = ['sc-day']; const past = d < today;
+      if (d.getMonth() !== m) cls.push('out'); if (past) cls.push('dis'); if (dayKey(d) === dayKey(today)) cls.push('today');
+      if (selected && dayKey(d) === dayKey(selected)) cls.push('sel'); if (busy.has(dayKey(d))) cls.push('dot');
+      html += '<button type="button" class="' + cls.join(' ') + '"' + (past ? ' disabled' : ' onclick="ScheduleUI.pick(' + d.getFullYear() + ',' + d.getMonth() + ',' + d.getDate() + ')"') + '>' + d.getDate() + '</button>';
+    }
+    $('scCalGrid').innerHTML = html;
+  }
+  function pick(y, m, d) { selected = new Date(y, m, d); renderCal(); updateSummary(); }
+  function month(delta) { cursor = new Date(cursor.getFullYear(), cursor.getMonth() + delta, 1); renderCal(); }
+  function today() { const t = new Date(); selected = new Date(t.getFullYear(), t.getMonth(), t.getDate()); cursor = new Date(t.getFullYear(), t.getMonth(), 1); renderCal(); updateSummary(); }
+
+  function startDate() {
+    if (!selected) return null;
+    const tv = $('scTime').value; if (!tv) return null;
+    const [hh, mm] = tv.split(':').map(Number);
+    return new Date(selected.getFullYear(), selected.getMonth(), selected.getDate(), hh, mm, 0, 0);
+  }
+  function refresh() { $('scUntilWrap').classList.toggle('hidden', $('scRepeat').value === 'none'); updateSummary(); }
+  function updateSummary() {
+    const box = $('scSummary'); if (!box) return;
+    const d = startDate(); const warn = $('scWarn');
+    if (!d) { box.textContent = 'Pick a day on the calendar and a start time.'; warn.classList.add('hidden'); return; }
+    const dur = parseInt($('scDuration').value, 10) || 0; const end = dur ? new Date(d.getTime() + dur * 60000) : null;
+    const rep = $('scRepeat').value; const tz = (() => { const o = -d.getTimezoneOffset(); return 'GMT' + (o >= 0 ? '+' : '-') + Math.floor(Math.abs(o) / 60) + (Math.abs(o) % 60 ? ':' + pad(Math.abs(o) % 60) : ''); })();
+    box.innerHTML = '🗓 <b>' + esc(fDate(d)) + '</b> · ' + esc(fTime(d)) + (end ? ' – ' + esc(fTime(end)) : ' (no time limit)') + ' <span class="opacity-70">(' + tz + ')</span>' +
+      (rep !== 'none' ? '<br>🔁 ' + esc(REPEAT_TXT[rep]) : '') + '<br><span class="text-xs opacity-80">' + (d.getTime() > nowMs() ? 'Opens ' + esc(rel(d.getTime() - nowMs())) : 'This time has already passed') + '</span>';
+    // overlap with another class of yours?
+    const e1 = end ? end.getTime() : d.getTime() + 30 * 60000; let clash = null;
+    data.upcoming.forEach((r) => { if (r.id === editId) return; const s2 = Date.parse(r.start), e2 = s2 + (r.durationMin > 0 ? r.durationMin : 30) * 60000; if (d.getTime() < e2 && e1 > s2) clash = r; });
+    if (clash) { warn.classList.remove('hidden'); warn.textContent = '⚠ Overlaps with "' + clash.title + '" (' + fTime(new Date(clash.start)) + '). You can still save it.'; } else warn.classList.add('hidden');
+  }
+  function genCode() { $('scCode').value = 'NOA-' + Math.random().toString(36).slice(2, 8).toUpperCase(); }
+  function genPort() { $('scPort').value = 40000 + Math.floor(Math.random() * 20000); }
+
+  // ---------- save
+  async function save() {
+    const err = $('scErr'); err.textContent = '';
+    const d = startDate();
+    if (!d) { err.textContent = 'Choose a date on the calendar and a start time.'; return; }
+    if (!editId && d.getTime() < nowMs() - 30000) { err.textContent = 'That time has already passed. Pick a later time.'; return; }
+    const payload = {
+      title: $('scTitle').value.trim(), agenda: $('scAgenda').value.trim(), start: d.toISOString(), durationMin: parseInt($('scDuration').value, 10) || 0,
+      repeat: $('scRepeat').value, repeatUntil: $('scUntil').value || '', reminderMin: parseInt($('scReminder').value, 10) || 0,
+      code: $('scCode').value.trim(), port: $('scPort').value.trim(), autoOpen: $('scAutoOpen').checked, tzOffset: d.getTimezoneOffset(),
+      settings: { board: $('scBoard').checked, chat: $('scChat').checked, reactions: $('scReact').checked, record: $('scRecord').checked }
+    };
+    const btn = $('scSave'); btn.disabled = true; const old = btn.textContent; btn.textContent = 'Saving…';
+    try {
+      const j = await api(editId ? '/api/schedules/' + editId : '/api/schedules', { method: editId ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+      await load();
+      const r = j.schedule; editId = null;
+      show('list'); setNotice((payload.repeat !== 'none' ? 'Series saved. ' : 'Saved. ') + '"' + r.title + '" — ' + rangeTxt(r) + '.  Code ' + r.code + ' · Port ' + r.port + '.');
+      const card = document.querySelector('[data-sid="' + r.id + '"]'); if (card) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    } catch (e) { err.textContent = e.message; }
+    btn.disabled = false; btn.textContent = old;
+  }
+
+  // ---------- list
+  function statusChip(r) {
+    if (r.status === 'open') return r.hostJoined ? '<span class="sc-chip g">● Live</span>' : '<span class="sc-chip g">● Open - waiting for you</span>';
+    if (r.status === 'completed') return '<span class="sc-chip">Completed</span>';
+    if (r.status === 'missed') return '<span class="sc-chip r">Missed</span>';
+    if (r.status === 'cancelled') return '<span class="sc-chip a">Skipped</span>';
+    const ms = Date.parse(r.start) - nowMs();
+    return '<span class="sc-chip p">' + (ms > 0 ? 'Starts ' + esc(rel(ms)) : 'Starting…') + '</span>';
+  }
+  function card(r, past) {
+    const open = r.status === 'open';
+    return '<div class="sc-card' + (open ? ' live' : '') + '" data-sid="' + r.id + '">' +
+      '<div class="flex flex-wrap items-start gap-2 justify-between"><div class="min-w-0"><p class="font-bold truncate">' + esc(r.title) + '</p>' +
+      '<p class="text-sm text-slate-600">' + esc(rangeTxt(r)) + '</p></div><div class="flex gap-1.5 flex-wrap justify-end">' + statusChip(r) + (r.repeat !== 'none' ? '<span class="sc-chip">🔁 ' + esc(REPEAT_TXT[r.repeat]) + '</span>' : '') + '</div></div>' +
+      (r.agenda ? '<p class="text-xs text-slate-500 mt-1.5 line-clamp-2">' + esc(r.agenda) + '</p>' : '') +
+      '<div class="flex flex-wrap items-center gap-2 mt-2 text-xs text-slate-500"><span class="font-mono bg-slate-100 rounded-lg px-2 py-1">' + esc(r.code) + '</span><span class="font-mono bg-slate-100 rounded-lg px-2 py-1">port ' + esc(r.port) + '</span>' +
+      (r.durationMin > 0 ? '<span>' + (r.durationMin >= 60 ? (r.durationMin / 60) + ' hr' : r.durationMin + ' min') + '</span>' : '<span>no time limit</span>') + (r.autoOpen ? '' : '<span class="sc-chip a">reminder only</span>') + '</div>' +
+      '<div class="flex flex-wrap gap-1.5 mt-3">' + (past
+        ? '<button type="button" class="sc-act" onclick="ScheduleUI.duplicate(' + r.id + ',true)"><i class="far fa-copy mr-1"></i>Schedule again</button><button type="button" class="sc-act bad" onclick="ScheduleUI.askDelete(' + r.id + ',true)"><i class="fas fa-trash mr-1"></i>Remove</button>'
+        : (r.status === 'scheduled' || (open && !r.hostJoined) ? '<button type="button" class="sc-act pri" onclick="ScheduleUI.startNow(' + r.id + ')"><i class="fas fa-play mr-1"></i>' + (open ? 'Start now' : 'Start now') + '</button>' : '') +
+          (r.status === 'scheduled' ? '<button type="button" class="sc-act" onclick="ScheduleUI.openEdit(' + r.id + ')"><i class="fas fa-pen mr-1"></i>Edit</button>' : '') +
+          '<button type="button" class="sc-act" onclick="ScheduleUI.copyInvite(' + r.id + ')"><i class="fas fa-share-alt mr-1"></i>Copy invite</button>' +
+          '<button type="button" class="sc-act" onclick="ScheduleUI.duplicate(' + r.id + ')"><i class="far fa-copy mr-1"></i>Duplicate</button>' +
+          (r.status === 'scheduled' && r.repeat !== 'none' ? '<button type="button" class="sc-act" onclick="ScheduleUI.skip(' + r.id + ')"><i class="fas fa-forward mr-1"></i>Skip this one</button>' : '') +
+          (r.status === 'scheduled' || (open && !r.hostJoined) ? '<button type="button" class="sc-act bad" onclick="ScheduleUI.askDelete(' + r.id + ')"><i class="fas fa-trash mr-1"></i>Delete</button>' : '')) +
+      '</div></div>';
+  }
+  function renderList() {
+    const up = $('scUpcoming'); if (!up) return;
+    $('scTabCount').textContent = data.upcoming.length;
+    up.innerHTML = data.upcoming.length ? data.upcoming.map((r) => card(r, false)).join('') :
+      '<div class="text-center py-10 text-slate-400"><div class="text-4xl mb-2">🗓</div><p class="font-semibold text-slate-500">No scheduled classes yet</p><p class="text-sm">Book your first class and it opens by itself at the time you choose.</p></div>';
+    const pw = $('scPastWrap'); pw.classList.toggle('hidden', !data.past.length);
+    $('scPast').innerHTML = data.past.map((r) => card(r, true)).join('');
+  }
+  function renderMini() {
+    const box = $('schedMini'); if (!box) return;
+    const list = data.upcoming.slice(0, 4);
+    box.classList.toggle('hidden', !data.upcoming.length);
+    $('schedMiniCount').textContent = data.upcoming.length;
+    $('schedMiniList').innerHTML = list.map((r) => {
+      const open = r.status === 'open';
+      return '<div class="flex items-center gap-2 rounded-xl bg-slate-800/80 border border-slate-700 px-3 py-2"><div class="min-w-0 flex-1"><p class="text-xs font-semibold truncate">' + esc(r.title) + '</p><p class="text-[11px] text-slate-400">' +
+        esc(rangeTxt(r).split(' – ')[0]) + (open ? ' · <span class="text-emerald-400">open now</span>' : '') + '</p></div>' +
+        '<button type="button" onclick="ScheduleUI.startNow(' + r.id + ')" class="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500">Start</button></div>';
+    }).join('');
+  }
+
+  // ---------- actions
+  function byId(id) { return data.upcoming.find((r) => r.id === id) || data.past.find((r) => r.id === id); }
+  function copyInvite(id) { const r = byId(id); if (r) copy(inviteText(r), 'Invite copied - paste it into WhatsApp, email or chat'); }
+  function duplicate(id, again) {
+    const r = byId(id); if (!r) return;
+    const s = new Date(r.start); const base = new Date(Math.max(Date.now() + 3600000, s.getTime() + (again ? 7 : 1) * 86400000));
+    base.setHours(s.getHours(), s.getMinutes(), 0, 0); if (base.getTime() < Date.now()) base.setDate(base.getDate() + 1);
+    openNew({ title: r.title, agenda: r.agenda, durationMin: r.durationMin, repeat: r.repeat, repeatUntil: r.repeatUntil, reminderMin: r.reminderMin, autoOpen: r.autoOpen, settings: r.settings, start: base.toISOString() });
+  }
+  async function skip(id) {
+    try { const j = await api('/api/schedules/' + id + '/skip', { method: 'POST' }); await load(); setNotice(j.msg); } catch (e) { alert(e.message); }
+  }
+  function askDelete(id) {
+    const r = byId(id); if (!r) return;
+    const series = r.repeat !== 'none' && r.status === 'scheduled';
+    $('scConfirmBox').innerHTML = '<h4 class="font-bold text-lg mb-1">Delete this class?</h4><p class="text-sm text-slate-600 mb-4">"' + esc(r.title) + '" — ' + esc(rangeTxt(r)) + (r.status === 'open' ? '<br><b>The class room is already open and will be closed.</b>' : '') + '</p>' +
+      '<div class="space-y-2"><button type="button" class="w-full py-2.5 rounded-xl bg-red-600 text-white font-semibold text-sm" onclick="ScheduleUI.doDelete(' + id + ',false)">' + (series ? 'Delete only this class' : 'Delete') + '</button>' +
+      (series ? '<button type="button" class="w-full py-2.5 rounded-xl bg-red-50 text-red-600 font-semibold text-sm" onclick="ScheduleUI.doDelete(' + id + ',true)">Delete the whole series</button>' : '') +
+      '<button type="button" class="w-full py-2.5 rounded-xl border font-semibold text-sm" onclick="document.getElementById(\'scConfirm\').classList.add(\'hidden\')">Keep it</button></div>';
+    $('scConfirm').classList.remove('hidden');
+  }
+  async function doDelete(id, wholeSeries) {
+    $('scConfirm').classList.add('hidden');
+    try { const j = await api('/api/schedules/' + id + (wholeSeries ? '?series=1' : ''), { method: 'DELETE' }); editId = null; await load(); show('list'); setNotice(j.msg); }
+    catch (e) { alert(e.message); }
+  }
+  // fill the Start Class popup from a schedule and start it (the server links it to the booking)
+  function startNow(id) {
+    const r = byId(id); if (!r) return;
+    try { if (typeof isLiveInClass === 'function' && isLiveInClass()) { alert('You are already in a live class. End it first.'); return; } } catch (e) {}
+    close(); closeReady();
+    try { showSection('startClass'); } catch (e) {}
+    $('hostClassTitle').value = r.title; $('hostClassCode').value = r.code; if ($('hostClassPort')) $('hostClassPort').value = r.port;
+    const de = $('hostClassDuration');
+    if (de) { const v = String(r.durationMin); if (![...de.options].some((o) => o.value === v)) { const o = document.createElement('option'); o.value = v; o.textContent = v + ' minutes'; de.appendChild(o); } de.value = v; }
+    window.__pendingScheduleId = r.id;
+    startClassWithCode();
+  }
+  // settings chosen in the booking, applied once the class is live
+  function afterStart(d) {
+    const s = d && d.settings; if (!s) return;
+    const applied = [];
+    setTimeout(() => {
+      try { if (s.board && typeof boardUnlockedForStudents !== 'undefined' && !boardUnlockedForStudents) { toggleBoardPermission(); applied.push('board open to students'); } } catch (e) {}
+      try { if (socket && s.chat === false) { socket.emit('live-room-ctl', { action: 'chat-lock', value: true }); applied.push('chat locked'); } } catch (e) {}
+      try { if (socket && s.reactions === false) { socket.emit('live-room-ctl', { action: 'reactions-off', value: true }); applied.push('reactions paused'); } } catch (e) {}
+      try { if (s.record && typeof window.autoStartClassRecording === 'function') { window.autoStartClassRecording(); applied.push('recording'); } } catch (e) {}
+      if (applied.length) hint('Scheduled settings applied: ' + applied.join(', ') + '.', 6000);
+    }, 3000);
+  }
+
+  // ---------- "your class is ready" + reminders
+  function checkDue() {
+    if (!canHost()) return;
+    let live = false; try { live = typeof isLiveInClass === 'function' && isLiveInClass(); } catch (e) {}
+    data.upcoming.forEach((r) => {
+      const ms = Date.parse(r.start) - nowMs();
+      if (r.status === 'open' && !r.hostJoined && !live && !dismissed[r.id] && !readyRow) showReady(r);
+      if (r.status === 'scheduled' && r.reminderMin > 0 && ms > 0 && ms <= r.reminderMin * 60000) {
+        const k = 'schedRem:' + r.id + ':' + r.start;
+        if (!localStorage.getItem(k)) { try { localStorage.setItem(k, '1'); } catch (e) {} hint('⏰ "' + r.title + '" starts ' + rel(ms) + '.', 9000); }
+      }
+    });
+  }
+  function showReady(r) {
+    readyRow = r; $('srTitle').textContent = r.title + ' · code ' + r.code; readyLeft = 15; $('srCount').textContent = readyLeft;
+    $('schedReady').classList.remove('hidden');
+    clearInterval(readyTimer);
+    readyTimer = setInterval(() => { readyLeft--; $('srCount').textContent = Math.max(0, readyLeft); if (readyLeft <= 0) readyStart(); }, 1000);
+  }
+  function closeReady() { clearInterval(readyTimer); $('schedReady').classList.add('hidden'); readyRow = null; }
+  function readyStart() { const r = readyRow; closeReady(); if (r) startNow(r.id); }
+  function readyLater() { if (readyRow) { dismissed[readyRow.id] = true; const id = readyRow.id; setTimeout(() => { delete dismissed[id]; }, 5 * 60000); } closeReady(); }
+
+  // ---------- students: upcoming classes in Join Class
+  async function loadStudent() {
+    if (!token || canHost()) return;
+    try {
+      const j = await api('/api/schedules/upcoming'); const box = $('studentUpcoming'), list = $('studentUpcomingList'); if (!box) return;
+      const rows = j.upcoming || []; box.classList.toggle('hidden', !rows.length);
+      const sk = Date.parse(j.serverNow) - Date.now();
+      list.innerHTML = rows.map((r) => {
+        const s = new Date(r.start), ms = s.getTime() - (Date.now() + sk);
+        return '<div class="flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-2.5"><div class="min-w-0 flex-1"><p class="text-sm font-semibold truncate">' + esc(r.title) + '</p>' +
+          '<p class="text-xs text-slate-500">' + esc(fDate(s)) + ' · ' + esc(fTime(s)) + (r.hostName ? ' · ' + esc(r.hostName) : '') + ' · ' + (r.live ? '<span class="text-emerald-600 font-semibold">live now</span>' : esc(rel(ms))) + '</p></div>' +
+          (r.code ? '<button type="button" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-[#19A975] text-white" onclick="ScheduleUI.studentJoin(\'' + esc(r.code) + '\',' + Number(r.port) + ')">Join</button>' : '<span class="text-[11px] text-slate-400">code appears 15 min before</span>') + '</div>';
+      }).join('');
+    } catch (e) { /* not linked to any staff yet */ }
+  }
+  function studentJoin(code, port) { $('joinCode').value = code; if ($('joinPort')) $('joinPort').value = port; joinClass(); }
+
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('scheduleModal').classList.contains('hidden')) close(); });
+  setTimeout(() => { load(); loadStudent(); }, 1500);
+  setInterval(() => { load(); loadStudent(); }, 30000);
+  setInterval(() => { if (!$('scheduleModal').classList.contains('hidden') && viewName === 'list') renderList(); }, 20000);
+
+  return { openNew, openList, openEdit, close, show, month, today, pick, refresh, genCode, genPort, save, copyInvite, duplicate, skip, askDelete, doDelete, startNow, afterStart,
+    readyStart, readyLater, studentJoin, editingId: () => editId, reload: load, reloadStudent: loadStudent };
 })();
 </script>
 

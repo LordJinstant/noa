@@ -3103,6 +3103,14 @@ app.post('/api/classes/start', (req, res) => {
   const hostId = decoded.id != null ? String(decoded.id) : '';
   const code = (req.body.code || '').trim().toUpperCase() || ('NOA-' + Math.random().toString(36).slice(2, 8).toUpperCase());
   if (liveClasses.has(code)) {
+    const ex = liveClasses.get(code);
+    // The server already opened this class at its scheduled time: the host just takes it over
+    if (ex && ex.scheduledId && !ex.hostJoined && String(ex.hostId) === hostId) {
+      ex.hostJoined = true;
+      try { schedMarkHostJoined(ex.scheduledId); } catch (e) {}
+      return res.json({ msg: 'Class started', code, port: ex.port, host: ex.host, endsAt: ex.endsAt, durationMinutes: ex.durationMinutes,
+        title: ex.title, scheduledId: ex.scheduledId, settings: ex.settings || null });
+    }
     return res.status(409).json({ msg: 'Class code already in use. Choose another.' });
   }
   let port = normalizeSessionPort(req.body.port);
@@ -3148,7 +3156,9 @@ app.post('/api/classes/start', (req, res) => {
     status: 'live',
     endedAt: null
   });
-  return res.json({ msg: 'Class started', code, port, host, endsAt, durationMinutes });
+  let schedSettingsOut = null;
+  if (req.body.scheduleId) { try { schedSettingsOut = schedLinkOnStart(room, hostId, req.body.scheduleId); } catch (e) { console.error('[schedule] link failed', e.message); } }
+  return res.json({ msg: 'Class started', code, port, host, endsAt, durationMinutes, scheduledId: room.scheduledId || null, settings: schedSettingsOut });
 });
 
 /** Admin / moderator: list ongoing + closed classes in a time window */
@@ -7945,6 +7955,293 @@ function expireTimedLiveClasses() {
   toEnd.forEach((code) => forceEndLiveClassByCode(code, 'Class time is up.'));
 }
 setInterval(expireTimedLiveClasses, 15000);
+
+// ===================== SCHEDULED CLASSES =====================
+// A host books classes ahead of time. At the scheduled moment the server opens the class room by itself (same code + port the
+// host chose), so it is "fixed" and joinable even before the host arrives. Repeating classes create their next occurrence.
+usersDb.exec(`
+  CREATE TABLE IF NOT EXISTS scheduled_classes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    series_id TEXT,
+    host_id TEXT NOT NULL,
+    host_name TEXT DEFAULT '',
+    title TEXT DEFAULT '',
+    agenda TEXT DEFAULT '',
+    start_at TEXT NOT NULL,
+    duration_min INTEGER DEFAULT 0,
+    tz_offset INTEGER DEFAULT 0,
+    repeat TEXT DEFAULT 'none',
+    repeat_until TEXT DEFAULT '',
+    reminder_min INTEGER DEFAULT 10,
+    code TEXT NOT NULL,
+    port INTEGER,
+    auto_open INTEGER DEFAULT 1,
+    settings TEXT DEFAULT '{}',
+    status TEXT DEFAULT 'scheduled',
+    host_joined INTEGER DEFAULT 0,
+    created_at TEXT,
+    opened_at TEXT
+  )
+`);
+try { usersDb.exec(`CREATE INDEX IF NOT EXISTS idx_sched_host ON scheduled_classes(host_id)`); } catch (e) {}
+try { usersDb.exec(`CREATE INDEX IF NOT EXISTS idx_sched_status ON scheduled_classes(status, start_at)`); } catch (e) {}
+
+const SCHED_REPEATS = ['none', 'daily', 'weekdays', 'weekly', 'monthly'];
+const SCHED_REMINDERS = [0, 5, 10, 15, 30, 60, 1440];
+const SCHED_MAX_ACTIVE = 100;
+
+function schedClean(v, max) { return String(v == null ? '' : v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ' ').trim().slice(0, max); }
+function schedSettings(s) {
+  s = s && typeof s === 'object' ? s : {};
+  return { board: !!s.board, chat: s.chat !== false, reactions: s.reactions !== false, record: !!s.record };
+}
+function schedRowToJson(r) {
+  let settings = {}; try { settings = JSON.parse(r.settings || '{}'); } catch (e) {}
+  const room = liveClasses.get(String(r.code).toUpperCase());
+  const liveNow = !!(room && Number(room.scheduledId) === Number(r.id));
+  return {
+    id: r.id, seriesId: r.series_id, title: r.title, agenda: r.agenda || '', start: r.start_at, durationMin: r.duration_min,
+    repeat: r.repeat, repeatUntil: r.repeat_until || '', reminderMin: r.reminder_min, code: r.code, port: r.port,
+    autoOpen: !!r.auto_open, settings: schedSettings(settings), status: r.status, hostJoined: !!r.host_joined || !!(room && room.hostJoined),
+    liveNow, tzOffset: r.tz_offset, hostName: r.host_name || '', createdAt: r.created_at
+  };
+}
+// Next occurrence, computed in the host's wall-clock (tz_offset = Date#getTimezoneOffset, minutes)
+function schedNextStart(iso, repeat, off) {
+  const local = new Date(Date.parse(iso) - off * 60000);
+  const d = new Date(local.getTime());
+  if (repeat === 'daily') d.setUTCDate(d.getUTCDate() + 1);
+  else if (repeat === 'weekly') d.setUTCDate(d.getUTCDate() + 7);
+  else if (repeat === 'weekdays') { do { d.setUTCDate(d.getUTCDate() + 1); } while (d.getUTCDay() === 0 || d.getUTCDay() === 6); }
+  else if (repeat === 'monthly') {
+    const day = local.getUTCDate();
+    d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + 1);
+    const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+    d.setUTCDate(Math.min(day, last));
+  } else return null;
+  return new Date(d.getTime() + off * 60000).toISOString();
+}
+// Make sure a repeating series always has its next upcoming occurrence booked
+function schedEnsureNext(r) {
+  if (!r || !r.repeat || r.repeat === 'none') return;
+  const exists = usersDb.prepare(`SELECT id FROM scheduled_classes WHERE series_id = ? AND status = 'scheduled' AND id != ?`).get(r.series_id, r.id);
+  if (exists) return;
+  let next = schedNextStart(r.start_at, r.repeat, Number(r.tz_offset) || 0);
+  let guard = 0;
+  while (next && Date.parse(next) < Date.now() - 60000 && guard++ < 800) next = schedNextStart(next, r.repeat, Number(r.tz_offset) || 0);
+  if (!next) return;
+  if (r.repeat_until) {
+    const untilEnd = Date.parse(r.repeat_until + 'T23:59:59.999Z') - (Number(r.tz_offset) || 0) * 60000;
+    if (Number.isFinite(untilEnd) && Date.parse(next) > untilEnd) return;
+  }
+  usersDb.prepare(`
+    INSERT INTO scheduled_classes (series_id, host_id, host_name, title, agenda, start_at, duration_min, tz_offset, repeat, repeat_until, reminder_min, code, port, auto_open, settings, status, host_joined, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', 0, ?)
+  `).run(r.series_id, r.host_id, r.host_name, r.title, r.agenda, next, r.duration_min, r.tz_offset, r.repeat, r.repeat_until, r.reminder_min, r.code, r.port, r.auto_open, r.settings, new Date().toISOString());
+}
+function schedCodeTaken(code, exceptSeries) {
+  if (liveClasses.has(code)) return true;
+  const row = usersDb.prepare(`SELECT id, series_id FROM scheduled_classes WHERE code = ? AND status IN ('scheduled','open')`).get(code);
+  return !!(row && row.series_id !== exceptSeries);
+}
+// Open the class room for a due schedule (same shape as /api/classes/start)
+function schedOpenRoom(r) {
+  let code = String(r.code).toUpperCase();
+  if (liveClasses.has(code)) {
+    const ex = liveClasses.get(code);
+    if (ex && Number(ex.scheduledId) === Number(r.id)) return ex;
+    do { code = 'NOA-' + Math.random().toString(36).slice(2, 8).toUpperCase(); } while (liveClasses.has(code) || schedCodeTaken(code, null));
+    usersDb.prepare(`UPDATE scheduled_classes SET code = ? WHERE id = ?`).run(code, r.id);
+    r.code = code;
+  }
+  let port = normalizeSessionPort(r.port);
+  const used = new Set(); liveClasses.forEach((x) => { if (x && x.port != null) used.add(Number(x.port)); });
+  if (port == null || used.has(port)) { for (let i = 0; i < 30; i++) { const p = suggestSessionPort(); if (!used.has(p)) { port = p; break; } } }
+  const startMs = Date.parse(r.start_at);
+  const endsAt = r.duration_min > 0 ? new Date(startMs + r.duration_min * 60000).toISOString() : null;
+  let settings = {}; try { settings = JSON.parse(r.settings || '{}'); } catch (e) {}
+  const room = {
+    host: r.host_name || 'Host', hostId: String(r.host_id), title: r.title || 'Scheduled Class', port,
+    createdAt: new Date().toISOString(), endsAt, durationMinutes: r.duration_min || 0, participants: [], banned: [], sharedFile: null,
+    scheduledId: r.id, hostJoined: false, settings: schedSettings(settings)
+  };
+  liveClasses.set(code, room);
+  try { saveLiveClassToDb(code, room); } catch (e) {}
+  try { upsertClassHistory({ code, port, host: room.host, hostId: room.hostId, title: room.title, createdAt: room.createdAt, endsAt, status: 'live', endedAt: null }); } catch (e) {}
+  usersDb.prepare(`UPDATE scheduled_classes SET status = 'open', opened_at = ?, port = ? WHERE id = ?`).run(new Date().toISOString(), port, r.id);
+  schedEnsureNext(Object.assign({}, r, { status: 'open' }));
+  return room;
+}
+// Called when the host starts a class from the Start Class popup (optionally linked to a schedule)
+function schedLinkOnStart(room, hostId, scheduleId) {
+  const r = usersDb.prepare(`SELECT * FROM scheduled_classes WHERE id = ? AND host_id = ?`).get(Number(scheduleId), String(hostId));
+  if (!r || (r.status !== 'scheduled' && r.status !== 'open')) return null;
+  let parsed = {}; try { parsed = JSON.parse(r.settings || '{}'); } catch (e) {}
+  room.scheduledId = r.id; room.hostJoined = true; room.settings = schedSettings(parsed);
+  usersDb.prepare(`UPDATE scheduled_classes SET status = 'open', host_joined = 1, opened_at = ? WHERE id = ?`).run(new Date().toISOString(), r.id);
+  schedEnsureNext(Object.assign({}, r, { status: 'open' }));
+  return room.settings;
+}
+function schedMarkHostJoined(id) { try { usersDb.prepare(`UPDATE scheduled_classes SET host_joined = 1 WHERE id = ?`).run(Number(id)); } catch (e) {} }
+
+function schedTick() {
+  try {
+    const now = Date.now(), nowIso = new Date(now).toISOString();
+    const due = usersDb.prepare(`SELECT * FROM scheduled_classes WHERE status = 'scheduled' AND start_at <= ? ORDER BY start_at`).all(nowIso);
+    due.forEach((r) => {
+      const startMs = Date.parse(r.start_at);
+      const windowMs = (r.duration_min > 0 ? r.duration_min : 120) * 60000;
+      if (now > startMs + windowMs) {                      // the whole slot passed (server was off, or reminder-only class never started)
+        usersDb.prepare(`UPDATE scheduled_classes SET status = 'missed' WHERE id = ?`).run(r.id);
+        schedEnsureNext(Object.assign({}, r, { status: 'missed' }));
+        return;
+      }
+      if (r.auto_open) schedOpenRoom(r);
+    });
+    const open = usersDb.prepare(`SELECT * FROM scheduled_classes WHERE status = 'open'`).all();
+    open.forEach((r) => {
+      const code = String(r.code).toUpperCase(); const room = liveClasses.get(code);
+      const mine = room && Number(room.scheduledId) === Number(r.id);
+      if (!mine) { usersDb.prepare(`UPDATE scheduled_classes SET status = ? WHERE id = ?`).run(r.host_joined ? 'completed' : 'missed', r.id); return; }
+      if (room.hostJoined && !r.host_joined) schedMarkHostJoined(r.id);
+      if (!room.hostJoined && now > Date.parse(r.start_at) + 60 * 60000) {   // host never came: close the empty room after an hour
+        try { forceEndLiveClassByCode(code, 'The host did not start this class.'); } catch (e) {}
+        usersDb.prepare(`UPDATE scheduled_classes SET status = 'missed' WHERE id = ?`).run(r.id);
+      }
+    });
+  } catch (e) { console.error('[schedule] tick failed:', e.message); }
+}
+setInterval(schedTick, 15000);
+setTimeout(schedTick, 3000);
+
+function schedAuth(req, res) { return requireHostAuth(req, res); }
+function schedHostId(d) { return d.id != null ? String(d.id) : ''; }
+
+app.get('/api/schedules/mine', (req, res) => {
+  const d = schedAuth(req, res); if (!d) return;
+  const hid = schedHostId(d);
+  const upcoming = usersDb.prepare(`SELECT * FROM scheduled_classes WHERE host_id = ? AND status IN ('scheduled','open') ORDER BY start_at`).all(hid).map((r) => schedRowToJson(r));
+  const cutoff = new Date(Date.now() - 60 * 24 * 3600 * 1000).toISOString();
+  const past = usersDb.prepare(`SELECT * FROM scheduled_classes WHERE host_id = ? AND status IN ('completed','missed','cancelled') AND start_at >= ? ORDER BY start_at DESC LIMIT 40`).all(hid, cutoff).map((r) => schedRowToJson(r));
+  res.json({ serverNow: new Date().toISOString(), upcoming, past });
+});
+
+function schedValidate(b, d, existing) {
+  const title = schedClean(b.title, 100) || 'Scheduled Class';
+  const agenda = schedClean(b.agenda, 1000);
+  const startMs = Date.parse(b.start);
+  if (!Number.isFinite(startMs)) return { error: 'Choose a valid date and time' };
+  if (!existing && startMs < Date.now() - 60000) return { error: 'The start time is in the past' };
+  if (startMs > Date.now() + 366 * 24 * 3600 * 1000 * 2) return { error: 'Pick a date within the next two years' };
+  let duration = parseInt(b.durationMin, 10); if (!Number.isFinite(duration) || duration < 0) duration = 0; if (duration > 720) duration = 720;
+  const repeat = SCHED_REPEATS.includes(b.repeat) ? b.repeat : 'none';
+  let until = '';
+  if (repeat !== 'none' && b.repeatUntil) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.repeatUntil))) return { error: 'Invalid "repeat until" date' };
+    until = String(b.repeatUntil);
+  }
+  let reminder = parseInt(b.reminderMin, 10); if (!SCHED_REMINDERS.includes(reminder)) reminder = 10;
+  let code = String(b.code || '').trim().toUpperCase();
+  if (code && !/^[A-Z0-9_-]{3,24}$/.test(code)) return { error: 'Class code: 3-24 letters, numbers, - or _' };
+  if (!code) code = existing ? existing.code : null;
+  const port = normalizeSessionPort(b.port);
+  if (b.port != null && String(b.port).trim() !== '' && port == null) return { error: 'Class port must be a number between 1 and 65535' };
+  let tz = parseInt(b.tzOffset, 10); if (!Number.isFinite(tz) || Math.abs(tz) > 14 * 60) tz = 0;
+  return { title, agenda, startIso: new Date(startMs).toISOString(), duration, repeat, until, reminder, code, port, tz, autoOpen: b.autoOpen === false ? 0 : 1, settings: schedSettings(b.settings) };
+}
+
+app.post('/api/schedules', (req, res) => {
+  const d = schedAuth(req, res); if (!d) return;
+  const hid = schedHostId(d);
+  const v = schedValidate(req.body || {}, d, null);
+  if (v.error) return res.status(400).json({ msg: v.error });
+  const active = usersDb.prepare(`SELECT COUNT(*) AS c FROM scheduled_classes WHERE host_id = ? AND status IN ('scheduled','open')`).get(hid);
+  if (active && Number(active.c) >= SCHED_MAX_ACTIVE) return res.status(400).json({ msg: 'You have reached the limit of ' + SCHED_MAX_ACTIVE + ' scheduled classes' });
+  let code = v.code;
+  if (code && schedCodeTaken(code, null)) return res.status(409).json({ msg: 'That class code is already used by another class. Choose a different one.' });
+  if (!code) { do { code = 'NOA-' + Math.random().toString(36).slice(2, 8).toUpperCase(); } while (schedCodeTaken(code, null)); }
+  let port = v.port; if (port == null) port = suggestSessionPort();
+  const series = 'S' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const info = usersDb.prepare(`
+    INSERT INTO scheduled_classes (series_id, host_id, host_name, title, agenda, start_at, duration_min, tz_offset, repeat, repeat_until, reminder_min, code, port, auto_open, settings, status, host_joined, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', 0, ?)
+  `).run(series, hid, d.name || d.username || 'Host', v.title, v.agenda, v.startIso, v.duration, v.tz, v.repeat, v.until, v.reminder, code, port, v.autoOpen, JSON.stringify(v.settings), new Date().toISOString());
+  const row = usersDb.prepare(`SELECT * FROM scheduled_classes WHERE id = ?`).get(info.lastInsertRowid);
+  res.status(201).json({ msg: 'Class scheduled', schedule: schedRowToJson(row) });
+});
+
+function schedOwn(req, res) {
+  const d = schedAuth(req, res); if (!d) return null;
+  const r = usersDb.prepare(`SELECT * FROM scheduled_classes WHERE id = ? AND host_id = ?`).get(Number(req.params.id), schedHostId(d));
+  if (!r) { res.status(404).json({ msg: 'Scheduled class not found' }); return null; }
+  return { d, r };
+}
+
+app.put('/api/schedules/:id', (req, res) => {
+  const o = schedOwn(req, res); if (!o) return;
+  const { d, r } = o;
+  if (r.status !== 'scheduled') return res.status(409).json({ msg: 'This class has already started or finished, so it can no longer be edited.' });
+  const v = schedValidate(req.body || {}, d, r);
+  if (v.error) return res.status(400).json({ msg: v.error });
+  if (v.code && v.code !== r.code && schedCodeTaken(v.code, r.series_id)) return res.status(409).json({ msg: 'That class code is already used by another class.' });
+  usersDb.prepare(`
+    UPDATE scheduled_classes SET title = ?, agenda = ?, start_at = ?, duration_min = ?, tz_offset = ?, repeat = ?, repeat_until = ?, reminder_min = ?,
+      code = ?, port = ?, auto_open = ?, settings = ? WHERE id = ?
+  `).run(v.title, v.agenda, v.startIso, v.duration, v.tz, v.repeat, v.until, v.reminder, v.code || r.code, v.port != null ? v.port : r.port, v.autoOpen, JSON.stringify(v.settings), r.id);
+  // keep the rest of the series consistent (same code/port, title, settings) for upcoming occurrences
+  usersDb.prepare(`UPDATE scheduled_classes SET title = ?, agenda = ?, duration_min = ?, repeat = ?, repeat_until = ?, reminder_min = ?, code = ?, port = ?, auto_open = ?, settings = ?
+    WHERE series_id = ? AND status = 'scheduled' AND id != ?`)
+    .run(v.title, v.agenda, v.duration, v.repeat, v.until, v.reminder, v.code || r.code, v.port != null ? v.port : r.port, v.autoOpen, JSON.stringify(v.settings), r.series_id, r.id);
+  const row = usersDb.prepare(`SELECT * FROM scheduled_classes WHERE id = ?`).get(r.id);
+  schedEnsureNext(row);
+  res.json({ msg: 'Schedule updated', schedule: schedRowToJson(row) });
+});
+
+app.delete('/api/schedules/:id', (req, res) => {
+  const o = schedOwn(req, res); if (!o) return;
+  const { r } = o;
+  const wholeSeries = String((req.query && req.query.series) || '') === '1';
+  const code = String(r.code).toUpperCase(); const room = liveClasses.get(code);
+  if (r.status === 'open' && room && Number(room.scheduledId) === Number(r.id) && !room.hostJoined) {
+    try { forceEndLiveClassByCode(code, 'This scheduled class was cancelled by the host.'); } catch (e) {}
+  }
+  if (wholeSeries) usersDb.prepare(`DELETE FROM scheduled_classes WHERE series_id = ? AND host_id = ? AND status IN ('scheduled','cancelled','missed') `).run(r.series_id, r.host_id);
+  usersDb.prepare(`DELETE FROM scheduled_classes WHERE id = ? AND host_id = ? AND NOT (status = 'open' AND host_joined = 1)`).run(r.id, r.host_id);
+  res.json({ msg: wholeSeries ? 'The whole series was deleted' : 'Scheduled class deleted' });
+});
+
+app.post('/api/schedules/:id/skip', (req, res) => {
+  const o = schedOwn(req, res); if (!o) return;
+  const { r } = o;
+  if (r.status !== 'scheduled') return res.status(409).json({ msg: 'Only an upcoming class can be skipped' });
+  usersDb.prepare(`UPDATE scheduled_classes SET status = 'cancelled' WHERE id = ?`).run(r.id);
+  if (r.repeat !== 'none') schedEnsureNext(Object.assign({}, r, { status: 'cancelled' }));
+  res.json({ msg: r.repeat !== 'none' ? 'Skipped. The next one in the series is still booked.' : 'Cancelled' });
+});
+
+// Students (and other staff): upcoming classes from the staff they study with. The code and port appear 15 minutes before the start.
+app.get('/api/schedules/upcoming', (req, res) => {
+  const token = req.headers.authorization?.split(' ')[1];
+  if (!token) return res.status(401).json({ msg: 'Login required' });
+  let d; try { d = jwt.verify(token, JWT_SECRET); } catch (e) { return res.status(401).json({ msg: 'Invalid or expired token' }); }
+  const me = Number(d.id);
+  let hostIds = [];
+  try {
+    const owner = usersDb.prepare(`SELECT owner_staff_id FROM users WHERE id = ?`).get(me);
+    const follows = usersDb.prepare(`SELECT staff_id FROM staff_follows WHERE student_id = ?`).all(me).map((x) => Number(x.staff_id));
+    const base = [...new Set([owner && Number(owner.owner_staff_id), ...follows].filter(Boolean))];
+    let co = [];
+    if (base.length) { try { co = usersDb.prepare(`SELECT id FROM users WHERE parent_staff_id IN (${base.map(() => '?').join(',')})`).all(...base).map((x) => Number(x.id)); } catch (e) {} }
+    hostIds = [...new Set([...base, ...co])].map(String);
+  } catch (e) {}
+  if (!hostIds.length) return res.json({ upcoming: [] });
+  const rows = usersDb.prepare(`SELECT * FROM scheduled_classes WHERE host_id IN (${hostIds.map(() => '?').join(',')}) AND status IN ('scheduled','open') ORDER BY start_at LIMIT 12`).all(...hostIds);
+  const now = Date.now();
+  res.json({ serverNow: new Date(now).toISOString(), upcoming: rows.map((r) => {
+    const reveal = r.status === 'open' || Date.parse(r.start_at) - now <= 15 * 60000;
+    return { id: r.id, title: r.title, agenda: r.agenda || '', start: r.start_at, durationMin: r.duration_min, hostName: r.host_name || '', live: r.status === 'open', code: reveal ? r.code : null, port: reveal ? r.port : null };
+  }) });
+});
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Server running on http://localhost:${PORT}`);
