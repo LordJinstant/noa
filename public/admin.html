@@ -706,52 +706,59 @@
   </div>
 
   <!-- AI Train (super admin only) -->
-  <div id="aiTrainPanel" class="hidden fixed inset-0 bg-black/50 modal-backdrop z-[450] flex items-center justify-center p-4">
-    <div class="bg-white w-full max-w-3xl rounded-3xl shadow-2xl max-h-[90vh] overflow-y-auto border border-white/20">
-      <div class="p-5 border-b border-gray-100 flex items-center justify-between sticky top-0 bg-white/90 backdrop-blur-xl z-10">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white shadow-lg shadow-emerald-200/50">
-            <i class="fas fa-database"></i>
-          </div>
-          <div>
-            <h3 class="text-xl font-bold text-gray-800">Train AI Knowledge</h3>
-            <p class="text-xs text-gray-400">Super admin only &middot; answers come only from this database</p>
-          </div>
-        </div>
-        <button onclick="toggleAiTrain(false)" class="w-8 h-8 rounded-full hover:bg-gray-100 flex items-center justify-center transition-colors text-gray-400 hover:text-gray-600">✕</button>
+  <div id="aiTrainPanel" class="hidden fixed inset-0 bg-black/50 modal-backdrop z-[450] flex items-center justify-center p-3" onclick="if(event.target===this)toggleAiTrain(false)">
+    <div class="bg-white rounded-3xl w-full max-w-4xl max-h-[94vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="flex items-center gap-3 px-6 py-4 border-b border-gray-100">
+        <div class="flex-1"><h3 class="font-bold text-lg">Train AI</h3><p class="text-xs text-gray-500">Teach the assistant, and decide how it talks. Its answers always come from the facts you give it.</p></div>
+        <button onclick="toggleAiTrain(false)" class="w-8 h-8 rounded-full hover:bg-gray-100 text-gray-400 hover:text-gray-700">✕</button>
       </div>
-      <div class="p-6 space-y-8">
-        <div class="bg-gray-50/80 rounded-2xl p-5 border border-gray-100">
-          <label class="block text-sm font-bold text-gray-700 mb-2 flex items-center gap-2">
-            <i class="fas fa-brain text-emerald-500 text-xs"></i> Attitude / Behavioral style
-          </label>
-          <p class="text-xs text-gray-400 mb-3">Saved at the top of database.json and shapes how the assistant should behave (tone, limits).</p>
-          <textarea id="aiBehavioralsBox" rows="4" class="w-full p-4 border border-gray-200 rounded-2xl focus:border-[#19A975] focus:ring-2 focus:ring-emerald-100 outline-none transition-all bg-white resize-none" placeholder="e.g. Be warm, concise, only answer from trained facts…"></textarea>
-          <button onclick="saveAiBehaviorals()" class="mt-3 px-6 py-3 rounded-2xl bg-gradient-to-r from-slate-800 to-slate-900 text-white font-semibold hover:from-slate-700 hover:to-slate-800 transition-all shadow-lg">
-            <i class="fas fa-save mr-2"></i>Save Attitude
-          </button>
-          <span id="aiBehStatus" class="ml-3 text-sm font-medium"></span>
-        </div>
-        <div class="bg-gray-50/80 rounded-2xl p-5 border border-gray-100">
-          <label class="block text-sm font-bold text-gray-700 mb-2 flex items-center gap-2">
-            <i class="fas fa-book text-emerald-500 text-xs"></i> Knowledge database
-          </label>
-          <p class="text-xs text-gray-400 mb-3">Paste facts, FAQs, policies. Click Train to add into database.json.</p>
-          <textarea id="aiKnowledgeBox" rows="6" class="w-full p-4 border border-gray-200 rounded-2xl focus:border-[#19A975] focus:ring-2 focus:ring-emerald-100 outline-none transition-all bg-white resize-none" placeholder="Enter knowledge the AI may use when answering…"></textarea>
-          <input id="aiKeywordsBox" type="text" placeholder="Optional keywords (comma-separated)" class="w-full mt-2 p-3 border border-gray-200 rounded-2xl focus:border-[#19A975] focus:ring-2 focus:ring-emerald-100 outline-none transition-all bg-white" />
-          <button onclick="trainAiKnowledge()" class="mt-3 px-6 py-3 rounded-2xl bg-gradient-to-r from-[#19A975] to-emerald-600 text-white font-semibold hover:from-[#158a5f] hover:to-emerald-700 transition-all shadow-lg shadow-emerald-200/50">
-            <i class="fas fa-brain mr-2"></i>Train
-          </button>
-          <span id="aiTrainStatus" class="ml-3 text-sm font-medium"></span>
-        </div>
-        <div>
-          <h4 class="font-bold mb-3 text-gray-800 flex items-center gap-2"><i class="fas fa-list text-emerald-500 text-xs"></i> Trained entries</h4>
-          <div id="aiKnowledgeList" class="space-y-2 max-h-60 overflow-y-auto text-sm"></div>
-        </div>
+
+      <div id="aiTabKnow" class="flex-1 overflow-y-auto p-6 space-y-7">
+        <section>
+          <h4 class="font-bold mb-1">1 · How should the AI talk?</h4>
+          <p class="text-xs text-gray-500 mb-2">Write it like instructions to a staff member. Example: <i>You are Ada, a warm and professional assistant. Greet visitors with "Hello, welcome to NOA!". Address the customer by name. Use emojis. End every reply with "Is there anything else I can help you with?". Never say "unfortunately".</i> The assistant explains each answer fully from your knowledge base, so there is no need to limit its length.</p>
+          <div class="flex gap-2 flex-wrap mb-2" id="aiPresets"></div>
+          <textarea id="aiBehavioralsBox" rows="5" oninput="aiPreviewSoon()" class="w-full p-4 border border-gray-200 rounded-2xl focus:border-[#19A975] outline-none text-sm" placeholder="Describe the attitude, name, greeting and rules…"></textarea>
+          <div class="mt-2 rounded-2xl bg-emerald-50 text-emerald-900 text-xs p-3"><b>What the AI understood:</b> <span id="aiBehUnderstood">Nothing yet - write some instructions above.</span></div>
+          <div class="flex items-center gap-3 mt-3"><button onclick="saveAiBehaviorals()" class="px-5 py-2.5 rounded-xl bg-[#19A975] text-white text-sm font-semibold">Save behaviour</button><span id="aiBehStatus" class="text-sm font-medium"></span></div>
+          <div class="mt-4 rounded-2xl border border-gray-200 p-4">
+            <p class="text-xs font-bold uppercase text-gray-400 mb-2">Try it before you save</p>
+            <div class="flex gap-2"><input id="aiTestQ" placeholder="Type a customer question…" onkeydown="if(event.key==='Enter')aiTestAsk()" class="flex-1 px-4 py-2.5 border border-gray-200 rounded-xl text-sm outline-none"><button onclick="aiTestAsk()" class="px-4 rounded-xl bg-gray-900 text-white text-sm font-semibold">Ask</button></div>
+            <div id="aiTestOut" class="mt-3 text-sm hidden"></div>
+          </div>
+        </section>
+
+        <section>
+          <h4 class="font-bold mb-1">2 · Teach it something</h4>
+          <div class="grid sm:grid-cols-2 gap-2">
+            <input id="aiKTitle" placeholder="Title (optional) e.g. School fees" class="px-4 py-2.5 border border-gray-200 rounded-xl text-sm outline-none">
+            <input id="aiKCat" placeholder="Category (optional) e.g. Fees" class="px-4 py-2.5 border border-gray-200 rounded-xl text-sm outline-none">
+          </div>
+          <textarea id="aiKnowledgeBox" rows="3" class="mt-2 w-full p-4 border border-gray-200 rounded-2xl text-sm outline-none" placeholder="The answer / information (at least 8 characters)"></textarea>
+          <textarea id="aiKQuestions" rows="2" class="mt-2 w-full p-3 border border-gray-200 rounded-2xl text-sm outline-none" placeholder="Questions customers ask about this - one per line (the AI learns to match these)"></textarea>
+          <input id="aiKeywordsBox" placeholder="Extra keywords, comma separated (optional)" class="mt-2 w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm outline-none">
+          <div class="flex items-center gap-3 mt-3"><button onclick="trainAiKnowledge()" class="px-5 py-2.5 rounded-xl bg-[#19A975] text-white text-sm font-semibold">Train</button><span id="aiTrainStatus" class="text-sm font-medium"></span></div>
+          <details class="mt-4 rounded-2xl border border-gray-200 p-4"><summary class="cursor-pointer text-sm font-semibold">Import many at once</summary>
+            <p class="text-xs text-gray-500 my-2">Paste paragraphs, or pairs like <code>Q: How much are fees?</code> newline <code>A: N5,000 per term.</code> Separate entries with a blank line. Long text is split automatically; duplicates are skipped.</p>
+            <textarea id="aiBulkBox" rows="6" class="w-full p-3 border border-gray-200 rounded-2xl text-sm outline-none"></textarea>
+            <div class="flex items-center gap-3 mt-2"><button onclick="aiBulkImport()" class="px-4 py-2 rounded-xl bg-gray-900 text-white text-sm font-semibold">Import</button><span id="aiBulkStatus" class="text-sm font-medium"></span></div>
+          </details>
+        </section>
+
+        <section>
+          <div class="flex items-center justify-between mb-1"><h4 class="font-bold">3 · Questions it could not answer <span id="aiLearnCount" class="ml-1 text-xs bg-amber-100 text-amber-700 rounded-full px-2 py-0.5">0</span></h4><button onclick="aiLoadLearning()" class="text-xs text-[#158a5f] font-semibold">Refresh</button></div>
+          <p class="text-xs text-gray-500 mb-2">Customer questions with no good answer, and answers they marked 👎. Type the right answer once and the AI learns it.</p>
+          <div id="aiLearnList" class="space-y-2"></div>
+        </section>
+
+        <section>
+          <div class="flex items-center justify-between mb-2"><h4 class="font-bold">What it knows <span id="aiKCount" class="ml-1 text-xs bg-gray-100 rounded-full px-2 py-0.5">0</span></h4><input id="aiKSearch" oninput="aiRenderKnowledge()" placeholder="Search…" class="px-3 py-1.5 border border-gray-200 rounded-xl text-sm outline-none"></div>
+          <div id="aiKnowledgeList" class="space-y-2 max-h-80 overflow-y-auto text-sm"></div>
+        </section>
       </div>
+
     </div>
   </div>
-
   <!-- LIVE Dashboard Scripts -->
   <script>
   function updateClock() {
@@ -914,5 +921,93 @@
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
   </script>  <script src="admin-function.js"></script>
+<script id="aiTrainJs">
+/* Train AI: behaviour prompt, knowledge, learning inbox. Replaces the old panel logic. */
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const H = () => ({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + localStorage.getItem('token') });
+  async function api(path, opt) {
+    const r = await fetch(path, Object.assign({}, opt || {}, { headers: Object.assign(H(), (opt && opt.headers) || {}) }));
+    const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.msg || 'Request failed'); return j;
+  }
+  function say(id, msg, ok) { const el = $(id); if (!el) return; el.textContent = msg; el.style.color = ok === false ? '#dc2626' : '#158a5f'; if (msg) setTimeout(() => { if (el.textContent === msg) el.textContent = ''; }, 6000); }
+  let db = { knowledge: [], behaviorals: '' }, previewT = null;
+
+  const PRESETS = {
+    'Warm & friendly': 'You are Ada, a warm and friendly assistant. Greet visitors with "Hello, welcome! I\'m Ada." Address the customer by name. Use emojis. End every reply with "Is there anything else I can help you with?"',
+    'Professional': 'You are a professional assistant. Be courteous and precise, and write in complete, well-punctuated sentences. No emojis. Never say "unfortunately".',
+    'Clear & thorough': 'Explain each answer clearly and completely, using only the facts you have been given. Write in correct, well-punctuated English. No emojis.',
+    'Encouraging mentor': 'You are Coach, an encouraging mentor. Use emojis. Be supportive, and ask a follow-up question at the end.'
+  };
+
+  function aiTab() { /* single section */ }
+  async function toggleAiTrain(open) {
+    const p = $('aiTrainPanel'); const show = open === undefined ? p.classList.contains('hidden') : !!open;
+    p.classList.toggle('hidden', !show); if (!show) return;
+    $('aiPresets').innerHTML = Object.keys(PRESETS).map((k) => '<button type="button" class="px-3 py-1 rounded-full bg-gray-100 text-xs font-semibold hover:bg-emerald-100" onclick="aiPreset(\'' + k.replace(/'/g, "\\'") + '\')">' + esc(k) + '</button>').join('');
+    aiTab('know'); await aiLoad(); aiLoadLearning();
+  }
+  async function aiLoad() {
+    try { db = await api('/api/ai/database'); } catch (e) { say('aiTrainStatus', e.message, false); return; }
+    $('aiBehavioralsBox').value = db.behaviorals || ''; aiPreview(); aiRenderKnowledge();
+  }
+  function aiPreset(k) { $('aiBehavioralsBox').value = PRESETS[k]; aiPreview(); }
+  function aiPreviewSoon() { clearTimeout(previewT); previewT = setTimeout(aiPreview, 350); }
+  async function aiPreview() {
+    try { const j = await api('/api/ai/behavior-preview', { method: 'POST', body: JSON.stringify({ behaviorals: $('aiBehavioralsBox').value }) });
+      $('aiBehUnderstood').innerHTML = j.understood.length ? j.understood.map((x) => '<span class="inline-block bg-white border border-emerald-200 rounded-full px-2 py-0.5 mr-1 mb-1">' + esc(x) + '</span>').join('') : 'Nothing specific yet - it will use its default friendly style.'; } catch (e) {}
+  }
+  async function saveAiBehaviorals() {
+    try { const j = await api('/api/ai/behaviorals', { method: 'PUT', body: JSON.stringify({ behaviorals: $('aiBehavioralsBox').value }) }); say('aiBehStatus', j.msg || 'Saved', true); db.behaviorals = $('aiBehavioralsBox').value; }
+    catch (e) { say('aiBehStatus', e.message, false); }
+  }
+  async function aiTestAsk() {
+    const q = $('aiTestQ').value.trim(); if (!q) return; const out = $('aiTestOut'); out.classList.remove('hidden'); out.textContent = 'Thinking…';
+    try { const j = await api('/api/ai/test', { method: 'POST', body: JSON.stringify({ question: q, behaviorals: $('aiBehavioralsBox').value }) });
+      out.innerHTML = '<div class="bg-gray-50 rounded-2xl p-3"><b>Answer:</b> ' + esc(j.reply) + '</div>' +
+        (j.sources.length ? '<div class="mt-2 text-xs text-gray-500"><b>Based on:</b> ' + j.sources.map((s) => esc(s.title || s.snippet)).join(' · ') + '</div>' : '<div class="mt-2 text-xs text-amber-700">It found nothing in its knowledge for this. Add an answer below, and it will learn it.</div>'); }
+    catch (e) { out.textContent = e.message; }
+  }
+  async function trainAiKnowledge() {
+    const text = $('aiKnowledgeBox').value.trim(); if (text.length < 8) { say('aiTrainStatus', 'Write the information first (at least 8 characters)', false); return; }
+    try { const j = await api('/api/ai/train', { method: 'POST', body: JSON.stringify({ text, keywords: $('aiKeywordsBox').value, title: $('aiKTitle').value, category: $('aiKCat').value, questions: $('aiKQuestions').value }) });
+      say('aiTrainStatus', j.msg || 'Trained', true); ['aiKnowledgeBox', 'aiKeywordsBox', 'aiKTitle', 'aiKQuestions'].forEach((i) => { $(i).value = ''; }); aiLoad(); }
+    catch (e) { say('aiTrainStatus', e.message, false); }
+  }
+  async function aiBulkImport() {
+    try { const j = await api('/api/ai/train/bulk', { method: 'POST', body: JSON.stringify({ text: $('aiBulkBox').value, category: $('aiKCat').value }) }); say('aiBulkStatus', j.msg, true); $('aiBulkBox').value = ''; aiLoad(); }
+    catch (e) { say('aiBulkStatus', e.message, false); }
+  }
+  function aiRenderKnowledge() {
+    const q = ($('aiKSearch').value || '').toLowerCase(); const list = (db.knowledge || []).filter((k) => !q || (k.text + ' ' + (k.title || '') + ' ' + (k.category || '')).toLowerCase().includes(q));
+    $('aiKCount').textContent = (db.knowledge || []).length;
+    $('aiKnowledgeList').innerHTML = list.length ? list.slice().reverse().map((k) => '<div class="border border-gray-200 rounded-2xl p-3" id="aik' + k.id + '"><div class="flex gap-2 items-start"><div class="min-w-0 flex-1">' +
+      (k.title ? '<p class="font-semibold">' + esc(k.title) + '</p>' : '') + '<p class="text-gray-600 text-sm">' + esc(String(k.text).slice(0, 220)) + (k.text.length > 220 ? '…' : '') + '</p>' +
+      '<p class="text-[11px] text-gray-400 mt-1">' + (k.category ? '<span class="bg-gray-100 rounded px-1.5 py-0.5 mr-1">' + esc(k.category) + '</span>' : '') + 'used ' + (k.hits || 0) + '× · 👍 ' + (k.helpful || 0) + ' · 👎 ' + (k.unhelpful || 0) + ((k.questions || []).length ? ' · ' + k.questions.length + ' taught question(s)' : '') + '</p></div>' +
+      '<button class="text-xs px-2 py-1 rounded-lg bg-gray-100" onclick="aiEditK(' + k.id + ')">Edit</button><button class="text-xs px-2 py-1 rounded-lg bg-red-50 text-red-600" onclick="aiDeleteK(' + k.id + ')">Delete</button></div></div>').join('') : '<p class="text-gray-400 text-sm p-3">Nothing here yet.</p>';
+  }
+  function aiEditK(id) {
+    const k = db.knowledge.find((x) => x.id === id); if (!k) return; const box = $('aik' + id);
+    box.innerHTML = '<input id="aie_t" class="w-full px-3 py-2 border rounded-xl text-sm mb-2" placeholder="Title" value="' + esc(k.title || '') + '"><textarea id="aie_x" rows="4" class="w-full p-3 border rounded-xl text-sm">' + esc(k.text) + '</textarea>' +
+      '<textarea id="aie_q" rows="2" class="w-full p-3 border rounded-xl text-sm mt-2" placeholder="Questions, one per line">' + esc((k.questions || []).join('\n')) + '</textarea><input id="aie_c" class="w-full px-3 py-2 border rounded-xl text-sm mt-2" placeholder="Category" value="' + esc(k.category || '') + '">' +
+      '<div class="flex gap-2 mt-2"><button class="px-3 py-1.5 rounded-lg bg-[#19A975] text-white text-sm" onclick="aiSaveK(' + id + ')">Save</button><button class="px-3 py-1.5 rounded-lg bg-gray-100 text-sm" onclick="aiRenderKnowledge()">Cancel</button></div>';
+  }
+  async function aiSaveK(id) { try { await api('/api/ai/knowledge/' + id, { method: 'PUT', body: JSON.stringify({ title: $('aie_t').value, text: $('aie_x').value, questions: $('aie_q').value, category: $('aie_c').value }) }); await aiLoad(); } catch (e) { alert(e.message); } }
+  async function aiDeleteK(id) { if (!confirm('Delete this entry?')) return; try { await api('/api/ai/knowledge/' + id, { method: 'DELETE' }); await aiLoad(); } catch (e) { alert(e.message); } }
+
+  async function aiLoadLearning() {
+    try { const j = await api('/api/ai/learning'); $('aiLearnCount').textContent = j.items.length;
+      $('aiLearnList').innerHTML = j.items.length ? j.items.slice(0, 40).map((it) => '<div class="border border-amber-200 bg-amber-50/50 rounded-2xl p-3"><div class="flex gap-2 items-start"><div class="flex-1 min-w-0"><p class="font-semibold text-sm">' + esc(it.question) + '</p><p class="text-[11px] text-gray-500">' + (it.reason === 'thumbs-down' ? '👎 marked not helpful' : 'no answer found') + ' · asked ' + it.count + '×</p></div><button class="text-xs px-2 py-1 rounded-lg bg-white border" onclick="aiDismiss(' + it.id + ')">Dismiss</button></div>' +
+        '<textarea id="aiL' + it.id + '" rows="2" class="mt-2 w-full p-2 border rounded-xl text-sm" placeholder="Type the correct answer…"></textarea><button class="mt-1 px-3 py-1.5 rounded-lg bg-[#19A975] text-white text-xs font-semibold" onclick="aiTeach(' + it.id + ')">Teach this answer</button></div>').join('') : '<p class="text-gray-400 text-sm">Nothing waiting. Questions the AI cannot answer will appear here.</p>'; } catch (e) {}
+  }
+  async function aiTeach(id) { try { await api('/api/ai/learning/' + id + '/teach', { method: 'POST', body: JSON.stringify({ answer: $('aiL' + id).value }) }); await aiLoad(); aiLoadLearning(); } catch (e) { alert(e.message); } }
+  async function aiDismiss(id) { try { await api('/api/ai/learning/' + id, { method: 'DELETE' }); aiLoadLearning(); } catch (e) { alert(e.message); } }
+
+  Object.assign(window, { aiTab, toggleAiTrain, saveAiBehaviorals, trainAiKnowledge, aiPreset, aiPreviewSoon, aiTestAsk, aiBulkImport, aiRenderKnowledge, aiEditK, aiSaveK, aiDeleteK, aiLoadLearning, aiTeach, aiDismiss });
+})();
+</script>
+
 </body>
 </html>
