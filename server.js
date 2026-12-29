@@ -3105,9 +3105,9 @@ app.post('/api/classes/start', (req, res) => {
   if (liveClasses.has(code)) {
     const ex = liveClasses.get(code);
     // The server already opened this class at its scheduled time: the host just takes it over
-    if (ex && ex.scheduledId && !ex.hostJoined && String(ex.hostId) === hostId) {
+    if (ex && String(ex.hostId) === hostId) {                     // the same host coming back (crash / closed browser) or taking over a scheduled room
       ex.hostJoined = true;
-      try { schedMarkHostJoined(ex.scheduledId); } catch (e) {}
+      try { if (ex.scheduledId) schedMarkHostJoined(ex.scheduledId); } catch (e) {}
       return res.json({ msg: 'Class started', code, port: ex.port, host: ex.host, endsAt: ex.endsAt, durationMinutes: ex.durationMinutes,
         title: ex.title, scheduledId: ex.scheduledId, settings: ex.settings || null });
     }
@@ -3159,6 +3159,21 @@ app.post('/api/classes/start', (req, res) => {
   let schedSettingsOut = null;
   if (req.body.scheduleId) { try { schedSettingsOut = schedLinkOnStart(room, hostId, req.body.scheduleId); } catch (e) { console.error('[schedule] link failed', e.message); } }
   return res.json({ msg: 'Class started', code, port, host, endsAt, durationMinutes, scheduledId: room.scheduledId || null, settings: schedSettingsOut });
+});
+
+// Host lost the class (browser crash / closed tab)? These are the host's classes still running on the server, and whether the host is away.
+app.get('/api/classes/mine-live', (req, res) => {
+  const d = requireHostAuth(req, res); if (!d) return;
+  const hostId = d.id != null ? String(d.id) : '';
+  const out = [];
+  liveClasses.forEach((room, code) => {
+    if (!room || String(room.hostId) !== hostId) return;
+    const sr = socketRooms.get(code); let hostPresent = false;
+    if (sr) sr.forEach((m) => { if (m && m.isHost) hostPresent = true; });
+    out.push({ code, port: room.port, title: room.title || 'Live class', endsAt: room.endsAt || null, durationMinutes: room.durationMinutes || 0,
+      startedAt: room.createdAt, hostAway: !hostPresent, participants: sr ? sr.size : 0 });
+  });
+  res.json({ classes: out });
 });
 
 /** Admin / moderator: list ongoing + closed classes in a time window */
@@ -3251,6 +3266,20 @@ app.post('/api/classes/:code/join', (req, res) => {
   const code = req.params.code.toUpperCase();
   const room = liveClasses.get(code);
   if (!room) return res.status(404).json({ msg: 'Class not found. Check the code with your host.' });
+
+  // The class host using the normal invite link (logged in on the same account) is recognised and let back in as the host
+  try {
+    const tk = req.headers.authorization && req.headers.authorization.split(' ')[1];
+    if (tk) {
+      const dec = jwt.verify(tk, JWT_SECRET);
+      if (isHostRole(dec) && dec.id != null && String(dec.id) === String(room.hostId)) {
+        room.hostJoined = true;
+        try { if (room.scheduledId) schedMarkHostJoined(room.scheduledId); } catch (e) {}
+        return res.json({ msg: 'Welcome back, host', isHost: true, code, port: room.port, host: room.host, title: room.title,
+          endsAt: room.endsAt || null, durationMinutes: room.durationMinutes || 0, participants: room.participants || [] });
+      }
+    }
+  } catch (e) { /* not a valid host token: join as a normal participant below */ }
 
   // Session port must match host (dynamic shared key — not a server firewall port)
   const givenPort = normalizeSessionPort(req.body.port);
@@ -4569,6 +4598,15 @@ function rankKnowledge(question, knowledge, context) {
       score *= 0.75;
     }
 
+    // Taught questions + title are the strongest sign that this entry answers this question
+    const aliasQs = Array.isArray(item.questions) ? item.questions : [];
+    for (const aq of aliasQs) {
+      const sim = aiTokenSimilarity(qTokens, tokenize(aq));
+      if (sim >= 0.8) score += 22; else if (sim >= 0.55) score += 12 * sim + 4;
+    }
+    if (item.title) { const sim = aiTokenSimilarity(qTokens, tokenize(item.title)); if (sim >= 0.5) score += 6 * sim + 2; }
+    if (score > 0 && (item.helpful || item.unhelpful)) score *= Math.max(0.7, Math.min(1.3, 1 + (Number(item.helpful || 0) - Number(item.unhelpful || 0)) * 0.04));
+
     if (score > 0) scored.push({ item, score: Math.round(score * 10) / 10 });
   }
 
@@ -4704,13 +4742,13 @@ function applyBehavioralsDirectives(reply, db, context) {
   }
 
   // Sentence cap: 2–5 short sentences
-  if (profile.verbosity === 'concise' || /concise|brief|2–5|2-5 short/i.test(directives)) {
+  if (false) { // no length caps: the answer is as long as the facts need
     const parts = text.split(/(?<=[.!?])\s+/).filter(Boolean);
     if (parts.length > 5) text = parts.slice(0, 5).join(' ');
   }
 
   // Strict ~20 word limit when behaviorals require it
-  const want20 = /20 words|no more than 20|≤\s*20|max(?:imum)?\s*20/i.test(directives);
+  const want20 = false;
   if (want20) {
     const words = text.split(/\s+/).filter(Boolean);
     if (words.length > 22) {
@@ -5195,63 +5233,35 @@ const SOCIAL_RESPONSES = {
  */
 function composeGroundedAnswer(ranked, qType, profile, context, question, db) {
   if (!ranked || !ranked.length || ranked[0].score < 2.5) return null;
-
-  const directives = String((db && db.behaviorals) || '');
-  const want20 = /20 words|no more than 20/i.test(directives);
-  const maxUnits = want20 ? 1 : (profile.verbosity === 'verbose' ? 3 : 2);
-
-  const top = ranked.slice(0, 3).filter(r => r.score >= ranked[0].score * 0.35 || r.score >= 4);
-  const qTokens = new Set(expandQueryTokens(tokenize(question)));
+  if (!aiHasGrounding(question, ranked[0].item) && !(Array.isArray(ranked[0].item.questions) && ranked[0].item.questions.some(q => aiTokenSimilarity(tokenize(question), tokenize(q)) >= 0.6))) return null;
+  // Every fact in the best-matching entries that bears on the question - nothing is cut for length
+  const top = ranked.slice(0, 3).filter((r, i) => i === 0 || r.score >= ranked[0].score * 0.4);
+  const qTokens = new Set(expandQueryTokens(tokenize(question)).map(aiStem));
   const picked = [];
   const seen = new Set();
-
-  for (const { item } of top) {
-    const units = extractMeaningUnits(item.text);
-    const scoredUnits = units.map(u => {
-      const ut = tokenize(u);
+  top.filter((r, i) => i === 0 || aiHasGrounding(question, r.item)).forEach((r, ri) => {
+    const units = aiSplitFacts(r.item.text).map(u => (/[.!?]["')\]]*$/.test(u) ? u : u + '.'));
+    const scored = units.map((u, idx) => {
       let s = 0;
-      for (const t of ut) if (qTokens.has(t)) s += 1;
-      // Prefer short factual sentences when word-capped
-      if (want20) s += Math.max(0, 8 - ut.length) * 0.15;
-      return { u, s };
-    }).sort((a, b) => b.s - a.s);
-
-    for (const { u, s } of scoredUnits) {
+      tokenize(u).forEach(t => { if (qTokens.has(aiStem(t))) s += 1; });
+      return { u, idx, s };
+    });
+    const complete = units.length <= 7;                      // short entry: give the whole fact set
+    let chosen = complete ? scored : scored.filter((x, i) => x.s > 0 || i === 0);
+    chosen = chosen.slice(0, ri === 0 ? 12 : 6).sort((a, b) => a.idx - b.idx);
+    chosen.forEach(({ u }) => {
       const key = sentenceKey(u);
-      if (seen.has(key) || key.length < 8) continue;
-      if (s > 0 || picked.length === 0) {
-        seen.add(key);
-        picked.push(u.replace(/\s+/g, ' ').trim());
-      }
-      if (picked.length >= maxUnits) break;
-    }
-    if (picked.length >= maxUnits) break;
-  }
-
+      if (seen.has(key) || key.length < 8) return;
+      seen.add(key);
+      picked.push(u.replace(/\s+/g, ' ').trim());
+    });
+  });
   if (!picked.length) {
     const raw = String(top[0].item.text || '').trim();
     if (!raw) return null;
-    picked.push(raw.split(/(?<=[.!?])\s+/)[0]);
+    picked.push(raw);
   }
-
-  // Answer first — no fluffy openers (behaviorals)
-  let body = picked.map(s => {
-    s = s.trim();
-    if (s && !/[.!?]$/.test(s)) s += '.';
-    if (s) s = s.charAt(0).toUpperCase() + s.slice(1);
-    return s;
-  }).join(' ');
-
-  // Intelligent trim to ~20 words when required — keep complete clause
-  if (want20) {
-    const words = body.split(/\s+/);
-    if (words.length > 20) {
-      body = words.slice(0, 20).join(' ');
-      if (!/[.]$/.test(body)) body += '.';
-    }
-  }
-
-  return body.replace(/\s+/g, ' ').trim();
+  return polishAiEnglish(picked.join(' '));
 }
 
 function buildAiReply(question, db, conv) {
@@ -5265,19 +5275,19 @@ function buildAiReply(question, db, conv) {
   // How are you — fixed short replies from behaviorals
   if (entities.isHowAreYou) {
     const opts = [
-      "I'm doing great. How are you?",
-      "I'm cool. How are you?"
+      "I'm doing very well, thank you for asking. How are you today? I'm here to help with " + aiTopicsPhrase(db) + ".",
+      "I'm doing great, thank you. I hope you are well too. What would you like to know about " + aiTopicsPhrase(db) + "?"
     ];
-    return { reply: pickRandom(opts), confidence: 10, matched: [] };
+    return { reply: polishAiEnglish(pickRandom(opts)), confidence: 10, matched: [] };
   }
 
   if (entities.isGreeting) {
     const returning = (context.turnCount || 0) > 0 || (conv && (conv.messages || []).length > 0);
     let greet;
     if (returning) {
-      greet = 'Welcome back. What do you need?';
+      greet = 'Welcome back! It is good to see you again. What else would you like to know today?';
     } else {
-      greet = "Hi, I'm NOA. What can I help you with?";
+      greet = "Hello, and welcome! I'm NOA, your virtual assistant. I can help you with " + aiTopicsPhrase(db) + ". What would you like to know?";
     }
     return { reply: applyBehavioralsDirectives(greet, db, context), confidence: 10, matched: [] };
   }
@@ -5288,10 +5298,10 @@ function buildAiReply(question, db, conv) {
       let t = String(thanksHit[0].item.text).split(/(?<=[.!?])\s+/)[0];
       return { reply: applyBehavioralsDirectives(t, db, context), confidence: thanksHit[0].score, matched: [{ id: thanksHit[0].item.id, score: thanksHit[0].score }] };
     }
-    return { reply: applyBehavioralsDirectives("You're welcome. Anything else?", db, context), confidence: 10, matched: [] };
+    return { reply: applyBehavioralsDirectives("You're very welcome. I'm glad I could help. If you have any other questions, please feel free to ask.", db, context), confidence: 10, matched: [] };
   }
   if (entities.isGoodbye) {
-    return { reply: applyBehavioralsDirectives('Goodbye. Keep pursuing excellence on the Higher Move.', db, context), confidence: 10, matched: [] };
+    return { reply: applyBehavioralsDirectives('Thank you for chatting with me. Goodbye, and keep pursuing excellence on the Higher Move.', db, context), confidence: 10, matched: [] };
   }
 
   const ranked = rankKnowledge(resolvedQuestion, db.knowledge, context);
@@ -5300,21 +5310,13 @@ function buildAiReply(question, db, conv) {
 
   let reply = '';
   if (strong) {
+    // Answers come only from facts in the knowledge base (no word-swapping paraphrase, no unrelated filler)
     reply = composeGroundedAnswer(ranked, qType, profile, context, resolvedQuestion, db) || '';
-    if (!reply) {
-      const assimilation = assimilateKnowledge(ranked, qType, context);
-      if (assimilation) {
-        assimilation.sources.forEach(id => context.knowledgeItemsUsed.add(id));
-        const plan = planDiscourse(assimilation, profile, context);
-        reply = generateFromPlan(plan, profile, context);
-      }
-    } else {
-      ranked.slice(0, 3).forEach(r => context.knowledgeItemsUsed.add(r.item.id));
-    }
+    if (reply) ranked.slice(0, 3).forEach(r => context.knowledgeItemsUsed.add(r.item.id));
   }
 
   if (!reply) {
-    const low = "I don't have that information. A moderator can help if you share your details.";
+    const low = "I'm sorry, I don't have that information in my knowledge base yet, and I would rather not guess. I have noted your question so that it can be answered properly. If you would like a member of our team to help you directly, please share your name, email address and phone number above, and a moderator will contact you.";
     return {
       reply: applyBehavioralsDirectives(low, db, context),
       confidence: 0,
@@ -5327,12 +5329,12 @@ function buildAiReply(question, db, conv) {
 
   // Handoff only when explicitly requested — no repeated queue nags
   if (entities.wantsHuman) {
-    const hand = ' I notified a moderator. Add your name, email, and phone above.';
+    const hand = ' I have also notified a moderator. Please add your name, email address and phone number above so that they can contact you.';
     if (!/moderator|notified/i.test(reply)) reply = (reply + hand).trim();
     reply = applyBehavioralsDirectives(reply, db, context);
   }
 
-  reply = String(reply || '').replace(/\s+/g, ' ').trim();
+  reply = polishAiEnglish(String(reply || '').replace(/\s+/g, ' ').trim());
 
   return {
     reply,
@@ -5428,7 +5430,7 @@ app.get('/api/ai/database', (req, res) => {
 app.post('/api/ai/train', (req, res) => {
   if (!requireSuperAdminOnly(req, res)) return;
   try {
-    const { text, keywords } = req.body || {};
+    const { text, keywords, title, category, questions } = req.body || {};
     const body = String(text || '').trim();
     if (!body || body.length < 8) return res.status(400).json({ msg: 'Training text must be at least 8 characters' });
     const db = readAiDb();
@@ -5436,7 +5438,8 @@ app.post('/api/ai/train', (req, res) => {
     const id = Date.now();
     const autoKw = tokenize(body).slice(0, 12);
     const extra = Array.isArray(keywords) ? keywords : String(keywords || '').split(',').map(s => s.trim()).filter(Boolean);
-    db.knowledge.push({ id, text: body, keywords: [...new Set([...extra, ...autoKw])], addedAt: new Date().toISOString().split('T')[0] });
+    const qList = (Array.isArray(questions) ? questions : String(questions || '').split('\n')).map(s => String(s).trim()).filter(Boolean).slice(0, 20);
+    db.knowledge.push({ id, text: body, title: String(title || '').trim().slice(0, 140), category: String(category || '').trim().slice(0, 40), questions: qList, keywords: [...new Set([...extra, ...autoKw])], addedAt: new Date().toISOString().split('T')[0] });
     writeAiDb(db);
     return res.json({ msg: 'Knowledge trained', count: db.knowledge.length, entry: db.knowledge[db.knowledge.length - 1] });
   } catch (err) {
@@ -5465,6 +5468,249 @@ app.delete('/api/ai/knowledge/:id', (req, res) => {
   db.knowledge = (db.knowledge || []).filter(k => k.id !== id);
   writeAiDb(db);
   return res.json({ msg: 'Deleted', count: db.knowledge.length });
+});
+
+// ===================== AI UPGRADE: persona prompt, learning, fact-based answers =====================
+/* AI_HELPERS_START */
+// ---- Behaviour prompt -> concrete rules (so changing the prompt really changes how the AI talks)
+function parseAiDirectives(text) {
+  const t = String(text || '');
+  const d = { name: '', greeting: '', signOff: '', emoji: '', addressByName: false, followUp: '', avoid: [] };
+  const STOP = new Set(['a', 'an', 'the', 'friendly', 'helpful', 'professional', 'very', 'my', 'our', 'here', 'there', 'not', 'never', 'always', 'only', 'also', 'warm', 'polite', 'calm', 'simple', 'short', 'brief', 'concise', 'formal', 'casual', 'kind', 'smart', 'expert', 'to', 'and']);
+  let m = t.match(/\b(?:your name is|call yourself|you are called|introduce yourself as|you are named|you're named)\s+["'“]?([A-Z][A-Za-z'’-]{1,19})/);
+  if (!m) m = t.match(/\b[Yy]ou are\s+([A-Z][A-Za-z'’-]{1,19})\b/);
+  if (m && !STOP.has(m[1].toLowerCase())) d.name = m[1];
+  m = t.match(/\bgreet(?:ing)?s?\b[^"“'\n]{0,60}["“']([^"”'\n]{3,160})["”']/i); if (m) d.greeting = m[1].trim();
+  m = t.match(/\b(?:end|close|finish|sign off|conclude)\b[^"“'\n]{0,50}["“']([^"”'\n]{2,120})["”']/i); if (m) d.signOff = m[1].trim();
+  if (/\bno emoji/i.test(t)) d.emoji = 'none';
+  else if (/\b(?:use|add|include)\s+(?:a few |some |friendly )?emojis?\b|\bemojis? (?:are )?(?:welcome|encouraged)\b/i.test(t)) d.emoji = 'light';
+  if (/\b(?:address|call|greet)\s+(?:the\s+)?(?:user|customer|visitor|person)s?\s+by\s+(?:their\s+)?name\b|\buse (?:the )?(?:user|customer|visitor)'?s? name\b/i.test(t)) d.addressByName = true;
+  if (/\bask (?:a |one )?follow[- ]?up question|\bend (?:with|by asking) a question|\bask if (?:they|the (?:user|customer)) need(?:s)? (?:anything|more)/i.test(t)) d.followUp = 'Is there anything else I can help you with?';
+  const re = /\b(?:never|don't|do not|avoid)\s+(?:say|use|write)\s+["“']([^"”']{2,60})["”']/gi; while ((m = re.exec(t))) d.avoid.push(m[1]);
+  return d;
+}
+function describeAiDirectives(d) {
+  const o = [];
+  if (d.name) o.push('Calls itself "' + d.name + '"');
+  if (d.greeting) o.push('Greets with: "' + d.greeting + '"');
+  if (d.signOff) o.push('Ends replies with: "' + d.signOff + '"');
+  if (d.emoji === 'light') o.push('Uses a friendly emoji now and then'); if (d.emoji === 'none') o.push('No emojis');
+  if (d.addressByName) o.push("Uses the customer's name");
+  if (d.followUp) o.push('Asks if anything else is needed');
+  d.avoid.forEach(a => o.push('Never says "' + a + '"'));
+  return o;
+}
+function aiSplitSentences(s) { return String(s || '').replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+/).filter(Boolean); }
+function applyPersonaLayer(reply, db, conv, opts) {
+  let r = String(reply || '').trim(); if (!r) return r;
+  const d = parseAiDirectives((db && db.behaviorals) || ''); opts = opts || {};
+  const assistantCount = ((conv && conv.messages) || []).filter(m => m.role === 'assistant').length;
+  d.avoid.forEach(a => { r = r.replace(new RegExp(a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '').replace(/\s{2,}/g, ' ').replace(/\s+([.,!?])/g, '$1').trim(); });
+  const first = String((conv && conv.name) || opts.name || '').trim().split(/\s+/)[0];
+  if (d.addressByName && first && !opts.skipName && (assistantCount === 0 || assistantCount % 4 === 0)) {
+    r = first + ', ' + (/^[A-Z][a-z]/.test(r) && !/^(I|I'm|I’m|NOA)\b/.test(r) ? r.charAt(0).toLowerCase() + r.slice(1) : r);
+  }
+  if (d.followUp && !opts.skipFollowUp && !/\?\s*$/.test(r) && assistantCount % 2 === 1) r += ' ' + d.followUp;
+  if (d.emoji === 'light' && assistantCount % 2 === 0 && /[.!]$/.test(r)) r += ' 😊';
+  if (d.signOff && !r.toLowerCase().includes(d.signOff.toLowerCase())) r += ' ' + d.signOff;
+  return r;
+}
+// ---- Learning helpers
+function aiStem(t) { let w = String(t).toLowerCase(); if (w.length > 5) w = w.replace(/(ing|ed)$/, ''); if (/ies$/.test(w) && w.length > 4) return w.replace(/ies$/, 'y'); return w.replace(/([^s])s$/, '$1'); }
+function aiTokenSimilarity(aTokens, bTokens) {
+  const a = new Set((aTokens || []).map(aiStem)), b = new Set((bTokens || []).map(aiStem));
+  if (!a.size || !b.size) return 0;
+  let inter = 0; a.forEach(x => { if (b.has(x)) inter++; });
+  return inter / Math.min(a.size, b.size) * (inter / Math.max(a.size, b.size) * 0.5 + 0.5);
+}
+function aiNormQ(q) { return String(q || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim(); }
+function logAiLearning(db, question, answer, reason, convId) {
+  const q = String(question || '').trim().slice(0, 300); if (q.length < 3) return;
+  db.learning = Array.isArray(db.learning) ? db.learning : [];
+  const key = aiNormQ(q);
+  const ex = db.learning.find(x => aiNormQ(x.question) === key);
+  const now = new Date().toISOString();
+  if (ex) { ex.count = (ex.count || 1) + 1; ex.lastAt = now; if (reason === 'thumbs-down') ex.reason = reason; if (answer) ex.answer = String(answer).slice(0, 400); }
+  else db.learning.push({ id: Date.now() + Math.floor(Math.random() * 1000), question: q, answer: String(answer || '').slice(0, 400), reason, count: 1, convId: convId || '', firstAt: now, lastAt: now });
+  if (db.learning.length > 300) db.learning = db.learning.slice(-300);
+}
+// Turn pasted text into knowledge entries: "Q: ... A: ..." pairs, or paragraphs (long ones are split so they match better)
+function parseBulkKnowledge(text) {
+  const raw = String(text || '').replace(/\r/g, '').trim(); if (!raw) return [];
+  const out = [];
+  const blocks = raw.split(/\n\s*\n+/);
+  for (const blk of blocks) {
+    const b = blk.trim(); if (b.length < 8) continue;
+    const qa = b.match(/^(?:q(?:uestion)?\s*[:.\-]\s*)([\s\S]+?)\n\s*(?:a(?:nswer)?\s*[:.\-]\s*)([\s\S]+)$/i);
+    if (qa) { out.push({ title: qa[1].trim().slice(0, 140), questions: [qa[1].trim()], text: qa[2].trim() }); continue; }
+    if (b.length <= 650) { out.push({ title: '', questions: [], text: b }); continue; }
+    const ss = aiSplitSentences(b); let cur = '';
+    for (const s of ss) { if ((cur + ' ' + s).length > 420 && cur) { out.push({ title: '', questions: [], text: cur.trim() }); cur = s; } else cur += ' ' + s; }
+    if (cur.trim().length >= 8) out.push({ title: '', questions: [], text: cur.trim() });
+  }
+  return out;
+}
+// Keep "9 a.m.", "Mr.", "3.5", e-mail addresses and links in one piece while we split text into sentences
+function aiProtect(t) {
+  return String(t)
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, m => m.replace(/\./g, '\u0001'))
+    .replace(/https?:\/\/[^\s]*[^\s.,;:!?)]|www\.[^\s]*[^\s.,;:!?)]/gi, m => m.replace(/\./g, '\u0001'))
+    .replace(/\b(?:[ap]\.m|e\.g|i\.e)\./gi, m => m.replace(/\./g, '\u0001'))
+    .replace(/\b(?:Mr|Mrs|Ms|Dr|Prof|St|No|Jr|Sr|vs|etc)\./g, m => m.replace(/\./g, '\u0001'))
+    .replace(/\d\.\d/g, m => m.replace('.', '\u0001'));
+}
+function aiUnprotect(t) { return String(t).replace(/\u0001/g, '.'); }
+function aiSplitFacts(text) {
+  const t = aiProtect(String(text || '').replace(/\r/g, '').replace(/\n+/g, '. '));
+  return t.split(/(?<=[.!?])\s+(?=["'(\[]?[A-Z0-9])/).map(x => aiUnprotect(x).trim()).filter(Boolean);
+}
+// Does the question really share a content word with this knowledge entry? (stops invented answers to unrelated questions)
+function aiHasGrounding(question, item) {
+  const GENERIC = new Set(['what', 'how', 'when', 'where', 'who', 'why', 'which', 'is', 'are', 'was', 'were', 'the', 'can', 'could', 'would', 'should', 'you', 'your', 'do', 'does', 'did', 'have', 'has', 'i', 'me', 'my', 'we', 'our', 'a', 'an', 'of', 'to', 'for', 'in', 'on', 'at', 'and', 'or', 'it', 'its', 'this', 'that', 'there', 'please', 'tell', 'about', 'much', 'many', 'any', 'know', 'want', 'need', 'give', 'show', 'get', 'with', 'from', 'be', 'if', 'so']);
+  const q = tokenize(question).map(aiStem).filter(t => t.length > 2 && !GENERIC.has(t));
+  if (!q.length) return true;
+  const hay = new Set(tokenize([item.text, item.title, (item.keywords || []).join(' '), (item.questions || []).join(' '), item.category].join(' ')).map(aiStem));
+  return q.some(t => hay.has(t));
+}
+// Clean, correctly punctuated English: spacing, capital letters, "I", terminal punctuation, joined fragments
+function polishAiEnglish(text) {
+  let t = String(text || '').replace(/\r/g, '').trim();
+  if (!t) return t;
+  t = aiProtect(t.replace(/^\s*(?:[-•*]|\d+[.)])\s+/gm, ''));
+  t = t.replace(/\s*\n+\s*/g, '. ').replace(/[ \t]+/g, ' ')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/([,;:])(?=[^\s\d"')\]])/g, '$1 ')
+    .replace(/([.!?])(?=[A-Z][a-z])/g, '$1 ')
+    .replace(/\b([A-Za-z]{3,})\s+\1\b/gi, '$1')
+    .replace(/\bi\b(?=['’]|\s|$|[,.!?])/g, 'I').replace(/\bi(['’])(m|ll|ve|d)\b/gi, (m, q, e) => 'I' + q + e.toLowerCase())
+    .replace(/\.{2,}/g, '.').replace(/([!?])\1+/g, '$1').replace(/\.\s*\./g, '.').replace(/([,;:])\s*([.!?])/g, '$2');
+  const parts = t.split(/(?<=[.!?]["')\]]?)\s+(?=["'(\[]?[A-Za-z0-9\u0001])/).map(x => x.trim()).filter(Boolean);
+  const out = []; const seen = new Set();
+  parts.forEach(p => {
+    let x = p.replace(/^[,;:\s]+/, '');
+    x = x.replace(/^([^A-Za-z0-9]*)([a-z])/, (m, pre, c) => pre + c.toUpperCase());
+    if (!/[.!?]["')\]]*$/.test(x)) x += '.';
+    const k = x.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (k.length > 3 && seen.has(k)) return;
+    seen.add(k); out.push(x);
+  });
+  return aiUnprotect(out.join(' '));
+}
+// Short plain-language topic names the assistant can help with (from the knowledge base)
+function aiTopicList(db, n) {
+  const names = [], seen = new Set();
+  const push = (v) => { const x = String(v || '').trim(); const k = x.toLowerCase(); if (x && x.length < 40 && !seen.has(k)) { seen.add(k); names.push(x); } };
+  const ks = (db && db.knowledge) || [];
+  ks.slice().sort((a, b) => (b.hits || 0) - (a.hits || 0)).forEach(k => { if (names.length < (n || 4)) push(k.category || k.title); });
+  ks.forEach(k => { if (names.length < (n || 4) && (k.keywords || [])[0] && String(k.keywords[0]).length > 3) push(k.keywords[0]); });
+  return names.slice(0, n || 4);
+}
+function aiTopicsPhrase(db) {
+  const t = aiTopicList(db, 4); if (!t.length) return 'our programmes, registration and more';
+  const l = t.map(x => x.toLowerCase()); return l.length === 1 ? l[0] : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1];
+}
+/* AI_HELPERS_END */
+
+function aiKnowledgeTitle(k) {
+  if (k.title) return k.title;
+  const kw = (k.keywords || []).filter(x => String(x).length > 3).slice(0, 2);
+  return kw.length ? 'Tell me about ' + kw.join(' and ') : String(k.text || '').split(/(?<=[.!?])\s+/)[0].slice(0, 60);
+}
+function aiSuggestions(question, db, matchedIds, ctx) {
+  const used = new Set(matchedIds || []);
+  const ranked = rankKnowledge(question, db.knowledge || [], ctx).filter(r => !used.has(r.item.id)).slice(0, 3).map(r => r.item);
+  let pool = ranked;
+  if (pool.length < 3) {
+    const pop = (db.knowledge || []).filter(k => !used.has(k.id) && !pool.includes(k)).sort((a, b) => (b.hits || 0) - (a.hits || 0)).slice(0, 3 - pool.length);
+    pool = pool.concat(pop);
+  }
+  return pool.map(k => (k.questions && k.questions[0]) || aiKnowledgeTitle(k)).filter(Boolean).slice(0, 3);
+}
+
+// ---- behaviour preview + live test
+app.post('/api/ai/behavior-preview', (req, res) => {
+  if (!requireSuperAdminOnly(req, res)) return;
+  const d = parseAiDirectives((req.body && req.body.behaviorals) || '');
+  return res.json({ understood: describeAiDirectives(d), directives: d });
+});
+app.post('/api/ai/test', (req, res) => {
+  if (!requireSuperAdminOnly(req, res)) return;
+  try {
+    const q = String((req.body && req.body.question) || '').trim(); if (!q) return res.status(400).json({ msg: 'Type a question to test' });
+    const db = JSON.parse(JSON.stringify(readAiDb()));
+    if (req.body && typeof req.body.behaviorals === 'string' && req.body.behaviorals.trim()) db.behaviorals = req.body.behaviorals;
+    const conv = { messages: [], name: 'Ada' };
+    const out = buildAiReply(q, db, conv);
+    const reply = applyPersonaLayer(out.reply, db, conv, { name: 'Ada' });
+    const sources = (out.matched || []).map(m => { const k = (db.knowledge || []).find(x => x.id === m.id); return k ? { id: k.id, score: m.score, title: aiKnowledgeTitle(k), snippet: String(k.text).slice(0, 140) } : null; }).filter(Boolean);
+    return res.json({ reply, confidence: out.confidence, sources, understood: describeAiDirectives(parseAiDirectives(db.behaviorals || '')) });
+  } catch (e) { return res.status(500).json({ msg: e.message }); }
+});
+
+// ---- knowledge management
+app.put('/api/ai/knowledge/:id', (req, res) => {
+  if (!requireSuperAdminOnly(req, res)) return;
+  const db = readAiDb(); const k = (db.knowledge || []).find(x => x.id === Number(req.params.id));
+  if (!k) return res.status(404).json({ msg: 'Entry not found' });
+  const b = req.body || {};
+  if (b.text != null) { const t = String(b.text).trim(); if (t.length < 8) return res.status(400).json({ msg: 'Text must be at least 8 characters' }); k.text = t; }
+  if (b.title != null) k.title = String(b.title).trim().slice(0, 140);
+  if (b.category != null) k.category = String(b.category).trim().slice(0, 40);
+  if (b.keywords != null) k.keywords = (Array.isArray(b.keywords) ? b.keywords : String(b.keywords).split(',')).map(s => String(s).trim()).filter(Boolean).slice(0, 40);
+  if (b.questions != null) k.questions = (Array.isArray(b.questions) ? b.questions : String(b.questions).split('\n')).map(s => String(s).trim()).filter(Boolean).slice(0, 20);
+  writeAiDb(db); return res.json({ msg: 'Updated', entry: k });
+});
+app.post('/api/ai/train/bulk', (req, res) => {
+  if (!requireSuperAdminOnly(req, res)) return;
+  try {
+    const items = parseBulkKnowledge(req.body && req.body.text); const cat = String((req.body && req.body.category) || '').trim().slice(0, 40);
+    if (!items.length) return res.status(400).json({ msg: 'Nothing to import. Paste paragraphs, or "Q: ... A: ..." pairs separated by a blank line.' });
+    const db = readAiDb(); db.knowledge = db.knowledge || []; let added = 0, skipped = 0; const base = Date.now();
+    items.slice(0, 300).forEach((it, i) => {
+      const nt = aiNormQ(it.text);
+      if (db.knowledge.some(k => { const e = aiNormQ(k.text); return e === nt || aiTokenSimilarity(tokenize(e), tokenize(nt)) > 0.92; })) { skipped++; return; }
+      db.knowledge.push({ id: base + i, text: it.text, title: it.title, questions: it.questions, category: cat, keywords: [...new Set(tokenize(it.title + ' ' + it.text).slice(0, 12))], addedAt: new Date().toISOString().split('T')[0] });
+      added++;
+    });
+    writeAiDb(db); return res.json({ msg: 'Imported ' + added + ' entr' + (added === 1 ? 'y' : 'ies') + (skipped ? ', skipped ' + skipped + ' duplicate(s)' : ''), added, skipped, count: db.knowledge.length });
+  } catch (e) { return res.status(500).json({ msg: e.message }); }
+});
+
+// ---- learning inbox (questions the AI could not answer, or that got a thumbs-down)
+app.get('/api/ai/learning', (req, res) => {
+  if (!requireSuperAdminOnly(req, res)) return;
+  const db = readAiDb(); const list = (db.learning || []).slice().sort((a, b) => String(b.lastAt).localeCompare(String(a.lastAt)));
+  return res.json({ items: list, knowledgeCount: (db.knowledge || []).length });
+});
+app.post('/api/ai/learning/:id/teach', (req, res) => {
+  if (!requireSuperAdminOnly(req, res)) return;
+  const db = readAiDb(); const it = (db.learning || []).find(x => x.id === Number(req.params.id));
+  if (!it) return res.status(404).json({ msg: 'Not found' });
+  const answer = String((req.body && req.body.answer) || '').trim(); if (answer.length < 8) return res.status(400).json({ msg: 'Write the answer (at least 8 characters)' });
+  db.knowledge = db.knowledge || [];
+  db.knowledge.push({ id: Date.now(), text: answer, title: it.question.slice(0, 140), questions: [it.question], category: String((req.body && req.body.category) || '').slice(0, 40),
+    keywords: [...new Set(tokenize(it.question + ' ' + answer).slice(0, 12))], addedAt: new Date().toISOString().split('T')[0] });
+  db.learning = db.learning.filter(x => x.id !== it.id); writeAiDb(db);
+  return res.json({ msg: 'Learned. The AI will now answer this.', count: db.knowledge.length });
+});
+app.delete('/api/ai/learning/:id', (req, res) => {
+  if (!requireSuperAdminOnly(req, res)) return;
+  const db = readAiDb(); db.learning = (db.learning || []).filter(x => x.id !== Number(req.params.id)); writeAiDb(db); return res.json({ msg: 'Dismissed' });
+});
+
+// ---- customer feedback on an answer (👍 / 👎)
+app.post('/api/ai/feedback', (req, res) => {
+  try {
+    const { conversationId, visitorId, messageIndex, value } = req.body || {};
+    const store = readAiConv(); const conv = (store.conversations || []).find(c => c.id === conversationId);
+    if (!conv || conv.visitorId !== visitorId) return res.status(403).json({ msg: 'Forbidden' });
+    const m = (conv.messages || [])[Number(messageIndex)]; if (!m || m.role !== 'assistant') return res.status(404).json({ msg: 'Message not found' });
+    const v = Number(value) > 0 ? 1 : -1; m.feedback = v; writeAiConv(store);
+    const db = readAiDb();
+    (m.matched || []).forEach(id => { const k = (db.knowledge || []).find(x => x.id === id); if (k) { if (v > 0) k.helpful = (k.helpful || 0) + 1; else k.unhelpful = (k.unhelpful || 0) + 1; } });
+    if (v < 0) { const prev = (conv.messages || []).slice(0, Number(messageIndex)).reverse().find(x => x.role === 'user'); if (prev) logAiLearning(db, prev.text, m.text, 'thumbs-down', conv.id); }
+    writeAiDb(db); return res.json({ ok: true });
+  } catch (e) { return res.status(500).json({ msg: e.message }); }
 });
 
 // ===================== PUBLIC CHAT ENDPOINTS =====================
@@ -5501,7 +5747,7 @@ app.post('/api/ai/chat', (req, res) => {
     if (email) conv.email = String(email).trim();
     if (phone) conv.phone = String(phone).trim();
 
-    conv.messages.push({ role: 'user', text, at: new Date().toISOString() });
+    conv.messages.push({ role: 'user', text, at: new Date().toISOString()});
 
     const entities = extractEntities(text);
     const wantsHuman = entities.wantsHuman;
@@ -5524,6 +5770,11 @@ app.post('/api/ai/chat', (req, res) => {
       conv.unreadModerator = true;
     } else {
       replyObj = buildAiReply(text, db, conv);
+      // The behaviour prompt decides the name, greeting and style
+      const dirs = parseAiDirectives(db.behaviorals || '');
+      if (entities.isGreeting && dirs.greeting) replyObj.reply = dirs.greeting.replace(/\{name\}/gi, dirs.name || 'NOA');
+      else if (dirs.name) replyObj.reply = String(replyObj.reply).replace(/\bI['\u2019]m NOA\b/g, "I'm " + dirs.name);
+      replyObj.reply = applyPersonaLayer(replyObj.reply, db, conv, { skipFollowUp: !!wantsHuman });
       if (wantsHuman) {
         conv.status = 'handoff';
         conv.unreadModerator = true;
@@ -5533,7 +5784,18 @@ app.post('/api/ai/chat', (req, res) => {
 
     // Ephemeral queue notices are shown once in the UI only — not saved in the thread
     if (!ephemeral) {
-      conv.messages.push({ role: 'assistant', text: replyObj.reply, at: new Date().toISOString() });
+      conv.messages.push({ role: 'assistant', text: replyObj.reply, at: new Date().toISOString(), matched: (replyObj.matched || []).map(m => m.id) });
+    }
+    // Learn from the conversation: count which knowledge was used, and queue questions the AI could not answer
+    let suggestions = [];
+    if (!ephemeral) {
+      let dirty = false;
+      const matchedIds = (replyObj.matched || []).map(m => m.id);
+      if (matchedIds.length) { (db.knowledge || []).forEach(k => { if (matchedIds.includes(k.id)) { k.hits = (k.hits || 0) + 1; k.lastUsed = new Date().toISOString(); dirty = true; } }); }
+      const smalltalk = entities.isGreeting || entities.isThanks || entities.isGoodbye || entities.isHowAreYou || wantsHuman;
+      if (!smalltalk && (!matchedIds.length || (replyObj.confidence || 0) < 2.5)) { logAiLearning(db, text, replyObj.reply, 'no-match', conv.id); dirty = true; }
+      if (dirty) { try { writeAiDb(db); } catch (e) {} }
+      try { suggestions = aiSuggestions(text, db, matchedIds, buildContext(conv)); } catch (e) { suggestions = []; }
     }
     conv.updatedAt = new Date().toISOString();
     conv.summary = summarizeConversation(conv.messages);
@@ -5541,6 +5803,8 @@ app.post('/api/ai/chat', (req, res) => {
 
     return res.json({
       reply: replyObj.reply,
+      suggestions,
+      messageIndex: ephemeral ? null : conv.messages.length - 1,
       confidence: replyObj.confidence,
       ephemeral: ephemeral,
       conversationId: conv.id,
@@ -5695,7 +5959,7 @@ app.post('/api/ai/inbox/read', (req, res) => {
 })();
 app.get('/api/sfu/config', (req, res) => {
   res.json({
-    enabled: Boolean(process.env.SFU_JOIN_SECRET),
+    enabled: Boolean(process.env.SFU_JOIN_SECRET) && String(process.env.SFU_ENABLED || '') === '1',   // opt-in: the class uses direct connections unless SFU_ENABLED=1
     port: parseInt(process.env.SFU_NGINX_PORT || '8080', 10),
     wsUrl: process.env.SFU_PUBLIC_WS_URL || '',          // e.g. wss://classes.example.com/sfu  (blank = same host as the page, SFU port)
     clientBundle: process.env.SFU_CLIENT_BUNDLE_URL || '' // e.g. https://classes.example.com/static/sfu-client.bundle.js

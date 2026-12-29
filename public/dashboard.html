@@ -1774,7 +1774,7 @@
     .sc-chip.g{background:#d1fae5;color:#047857}.sc-chip.a{background:#fef3c7;color:#b45309}.sc-chip.r{background:#fee2e2;color:#b91c1c}.sc-chip.p{background:#ede9fe;color:#6d28d9}
     .sc-act{font-size:12px;font-weight:600;padding:6px 11px;border-radius:10px;background:#f1f5f9;color:#334155}
     .sc-act:hover{background:#e2e8f0}.sc-act.pri{background:#19A975;color:#fff}.sc-act.bad{background:#fef2f2;color:#dc2626}
-    #scheduleModal .hidden,#schedReady .hidden{display:none!important}
+    #scheduleModal .hidden,#schedReady .hidden,#resumeClassBtn.hidden{display:none!important}
     /* the Start Class popup can grow (schedule list): scroll instead of clipping, and stay centred when it fits */
     #waitingOverlay{overflow-y:auto;justify-content:flex-start!important}
     #waitingOverlay > #codeSetupPanel{margin-block:auto}
@@ -2118,6 +2118,9 @@
                       <p class="text-[11px] text-slate-400 mb-3 text-left leading-relaxed">Share <strong class="text-slate-300">code + port</strong> or a <strong class="text-slate-300">copy link</strong>. Joiners enter live immediately — no waiting room.</p>
                       <button onclick="startClassWithCode()" class="w-full py-3 rounded-xl bg-brand font-semibold hover:opacity-90">Start Class &amp; Open Camera</button>
                       <div id="schedPopupBox" class="mt-3 pt-3 border-t border-slate-700">
+                        <button type="button" id="resumeClassBtn" onclick="ResumeClass.go()" class="hidden w-full mb-2 py-3 rounded-xl bg-amber-500 text-slate-900 font-bold hover:bg-amber-400" title="You left this class without ending it. Tap to get back in as the host.">
+                          <i class="fas fa-undo-alt mr-1"></i> Resume class <span id="resumeClassInfo" class="font-semibold opacity-80 text-xs"></span>
+                        </button>
                         <button type="button" onclick="ScheduleUI.openNew()" class="w-full py-2.5 rounded-xl bg-slate-700 text-sm font-semibold hover:bg-slate-600"><i class="far fa-calendar-plus mr-1"></i> Schedule a class</button>
                         <div id="schedMini" class="hidden mt-3 text-left">
                           <div class="flex items-center justify-between mb-1.5"><p class="text-[11px] uppercase font-semibold tracking-wide text-slate-400">Your scheduled classes <span id="schedMiniCount" class="ml-1 bg-slate-700 rounded-full px-1.5"></span></p><button type="button" onclick="ScheduleUI.openList()" class="text-[11px] text-emerald-400 font-semibold">Manage</button></div>
@@ -2274,6 +2277,7 @@
                     <button id="btnRecordClass" type="button" onclick="toggleClassRecording();LCP.closeMenu()" class="hidden lc-mi"><i class="fas fa-circle" style="color:#f43f5e"></i><span>Record</span></button>
                     <p class="lc-mh">View</p>
                     <button type="button" class="lc-mi" id="miParts" onclick="LCP.closeMenu();PartGrid.toggle()"><i class="fas fa-th"></i><span id="miPartsTxt">Show participants</span><span class="lc-tick" id="miPartsTick">Off</span></button>
+                    <button type="button" class="lc-mi" onclick="LCP.closeMenu();ClassPip.enter(true)"><i class="fas fa-external-link-alt"></i>Pop-out window<small>⧉</small></button>
                     <button type="button" class="lc-mi" onclick="LCP.cycleLayout()"><i class="fas fa-th-large"></i>Layout<span class="lc-tick" id="lcLayoutTick">Speaker</span></button>
                     <button type="button" class="lc-mi" onclick="LCP.closeMenu();toggleClassFullscreen()"><i class="fas fa-expand"></i>Fullscreen<small>F</small></button>
                     <button type="button" class="lc-mi" id="miCaptions" onclick="LCP.toggleCaptions()"><i class="fas fa-closed-captioning"></i><span id="miCapTxt">Live captions</span><span class="lc-tick" id="lcCapTick">Off</span></button>
@@ -6339,13 +6343,17 @@ function joinClass() {
     }
   } catch (e) {}
   const name = (user.name || user.username || 'Participant');
+  const joinHeaders = { 'Content-Type': 'application/json' };
+  try { if (typeof token !== 'undefined' && token) joinHeaders.Authorization = 'Bearer ' + token; } catch (e) {}
   fetch('/api/classes/' + encodeURIComponent(code) + '/join', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: joinHeaders,
     body: JSON.stringify({ name, email: user.email || '', userId: user.id || '', port })
   }).then(async (res) => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.msg || 'Class not found');
+    // The host using the normal invite link (same logged-in account) is let back in as the HOST
+    if (data.isHost && window.ResumeClass) { window.ResumeClass.asHost(code, data, port); return; }
     activeClassCode = code;
     activeClassPort = data.port != null ? Number(data.port) : port;
     boardStrokes = [];
@@ -11654,6 +11662,15 @@ window.SfuHybrid = (function () {
       if (typeof mediaStream === 'undefined' || !mediaStream) await getLocalMedia();
       const a = mediaStream && mediaStream.getAudioTracks()[0], v = mediaStream && mediaStream.getVideoTracks()[0];
       await withTimeout(c.publishTracks({ audioTrack: a, videoTrack: v }), 9000, 'SFU publish timeout');
+      // the signalling worked - now make sure media can really flow (firewall / wrong public IP would silence the class)
+      await withTimeout(new Promise((res, rej) => {
+        const t0 = Date.now();
+        const iv = setInterval(() => {
+          const st = c.sendT && c.sendT.connectionState;
+          if (st === 'connected') { clearInterval(iv); res(); }
+          else if (st === 'failed' || Date.now() - t0 > 9000) { clearInterval(iv); rej(new Error('the media connection to the SFU did not open')); }
+        }, 200);
+      }), 11000, 'SFU media timeout');
       if (my !== session || client !== c) { try { c.close(); } catch (e) {} return; }
       state = 'on';
       setBadge('⚡ SFU', 'on', 'Smart video server is carrying this class');
@@ -12883,6 +12900,217 @@ window.ScheduleUI = (function () {
 
   return { openNew, openList, openEdit, close, show, month, today, pick, refresh, genCode, genPort, save, copyInvite, duplicate, skip, askDelete, doDelete, startNow, afterStart,
     readyStart, readyLater, studentJoin, editingId: () => editId, reload: load, reloadStudent: loadStudent };
+})();
+</script>
+
+<script id="resumeClassJs">
+/* RESUME CLASS: if the host lost the class (browser crash, closed tab, power cut) while it is still running on the server,
+   a "Resume class" button appears just above "Schedule a class". It puts the host back in as host. Participants simply use the invite link again.
+   The invite link itself also recognises the logged-in host and lets them in as host. */
+window.ResumeClass = (function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  let cur = null, busy = false;
+  function hide() { cur = null; const b = $('resumeClassBtn'); if (b) b.classList.add('hidden'); const n = $('resumeBanner'); if (n) n.style.display = 'none'; }
+  function show() {
+    const b = $('resumeClassBtn'); if (!b || !cur) return;
+    $('resumeClassInfo').textContent = '· ' + cur.title + ' (' + cur.code + ')' + (cur.participants ? ' · ' + cur.participants + ' still in class' : '');
+    b.classList.remove('hidden');
+    let n = $('resumeBanner');
+    if (!n) {
+      n = document.createElement('div'); n.id = 'resumeBanner';
+      n.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:9000;display:flex;align-items:center;gap:10px;padding:9px 14px;border-radius:999px;background:#f59e0b;color:#1f1300;font:700 13px system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.35);max-width:94vw';
+      n.innerHTML = '<span id="resumeBannerTxt" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><button type="button" style="background:#1f1300;color:#fff;border-radius:999px;padding:6px 14px;font-weight:800;flex:none" onclick="ResumeClass.go()">Resume class</button>';
+      document.body.appendChild(n);
+    }
+    $('resumeBannerTxt').textContent = 'Your class "' + cur.title + '" is still running';
+    n.style.display = 'flex';
+  }
+  async function check() {
+    try {
+      if (typeof token === 'undefined' || !token || typeof canHostClass !== 'function' || !canHostClass()) return hide();
+      if (typeof isLiveInClass === 'function' && isLiveInClass()) return hide();          // this page is already in the class
+      const r = await fetch('/api/classes/mine-live', { headers: { Authorization: 'Bearer ' + token } });
+      if (!r.ok) return hide();
+      const away = ((await r.json()).classes || []);                                      // any class of mine that is still running while this page is not in it
+      if (!away.length) return hide();
+      away.sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+      cur = away[0]; show();
+    } catch (e) { hide(); }
+  }
+  function fill(code, title, port, minutes) {
+    try { showSection('startClass'); } catch (e) {}
+    $('hostClassTitle').value = title || 'Live class'; $('hostClassCode').value = code; if ($('hostClassPort')) $('hostClassPort').value = port != null ? port : '';
+    const de = $('hostClassDuration');
+    if (de) { const v = String(minutes || 0); if (![...de.options].some((o) => o.value === v)) { const o = document.createElement('option'); o.value = v; o.textContent = v + ' minutes'; de.appendChild(o); } de.value = v; }
+    window.__pendingScheduleId = undefined;
+  }
+  function go() {
+    if (!cur || busy) return; busy = true;
+    fill(cur.code, cur.title, cur.port, cur.durationMinutes);
+    startClassWithCode();                                  // the server recognises the same host and hands the running class back
+    setTimeout(() => { busy = false; check(); }, 2500);
+  }
+  function asHost(code, data, port) { fill(code, data.title, data.port != null ? data.port : port, data.durationMinutes); startClassWithCode(); }
+  setTimeout(check, 1500);
+  setInterval(check, 10000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  return { check, go, asHost };
+})();
+</script>
+
+<script id="classContinuity">
+/* ===================== CLASS CONTINUITY =====================
+   1) A refresh / crash no longer loses the class: it is remembered and rejoined automatically (host as host).
+   2) Pop-out window (Picture-in-Picture) that works on EVERY minimise, whatever is going on in class
+      (camera, shared file, board, screen share ...), with mute and camera buttons on the pop-out. */
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const KEY = 'noa_live_session';
+  const hint = (t, ms) => { try { recordHint(t, ms || 5000); } catch (e) { console.log(t); } };
+  const live = () => { try { return !!activeClassCode; } catch (e) { return false; } };
+  const host = () => { try { return !!isClassHost; } catch (e) { return false; } };
+
+  // ---------------- remember the class across a refresh ----------------
+  window.addEventListener('beforeunload', () => { window.__noaUnloading = true; });
+  window.addEventListener('pagehide', () => { window.__noaUnloading = true; });
+  const origJoin = window.joinSocketRoom;
+  if (typeof origJoin === 'function') {
+    window.joinSocketRoom = function (code, asHost) {
+      const r = origJoin.apply(this, arguments);
+      setTimeout(() => {
+        try {
+          const port = (typeof activeClassPort !== 'undefined' && activeClassPort) || ($('hostClassPort') && $('hostClassPort').value) || ($('joinPort') && $('joinPort').value) || null;
+          localStorage.setItem(KEY, JSON.stringify({ code: String(code).toUpperCase(), role: asHost ? 'host' : 'participant', port: port ? Number(port) : null, at: Date.now() }));
+        } catch (e) {}
+      }, 900);
+      return r;
+    };
+  }
+  const origLeave = window.leaveSocketRoom;
+  if (typeof origLeave === 'function') {
+    window.leaveSocketRoom = function () {
+      if (!window.__noaUnloading) { try { localStorage.removeItem(KEY); } catch (e) {} }   // a deliberate leave / end forgets it; a refresh does not
+      return origLeave.apply(this, arguments);
+    };
+  }
+  async function recover() {
+    if (window.__noaRecovered) return; window.__noaRecovered = true;
+    try {
+      if (typeof token === 'undefined' || !token) return;
+      const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (!s) return;
+      if (Date.now() - s.at > 8 * 3600 * 1000) { localStorage.removeItem(KEY); return; }
+      if (typeof isLiveInClass === 'function' && isLiveInClass()) return;
+      if (s.role === 'host') {
+        const r = await fetch('/api/classes/mine-live', { headers: { Authorization: 'Bearer ' + token } });
+        if (!r.ok) return;
+        const c = ((await r.json()).classes || []).find((x) => x.code === s.code);
+        if (!c) { localStorage.removeItem(KEY); return; }                       // the class has ended
+        hint('Rejoining your class…', 5000);
+        window.ResumeClass.asHost(c.code, { title: c.title, port: c.port, durationMinutes: c.durationMinutes }, c.port);
+      } else if (s.port) {
+        hint('Rejoining your class…', 5000);
+        $('joinCode').value = s.code; $('joinPort').value = s.port; try { showSection('joinClass'); } catch (e) {}
+        joinClass();
+      }
+    } catch (e) { console.warn('[recover]', e); }
+  }
+  setTimeout(recover, 2600);
+
+  // ---------------- pop-out window (picture-in-picture) ----------------
+  const cv = document.createElement('canvas'); cv.width = 640; cv.height = 360;
+  const cx = cv.getContext('2d');
+  const pv = document.createElement('video'); pv.muted = true; pv.playsInline = true; pv.setAttribute('playsinline', ''); pv.autoplay = true;
+  pv.style.cssText = 'position:fixed;width:2px;height:2px;opacity:0.01;pointer-events:none;left:0;bottom:0';
+  let started = false, timer = null;
+  function letters(n) { return String(n || '').replace(/[^A-Za-z0-9\u00C0-\u024F]/g, '').slice(0, 2).toUpperCase() || '··'; }
+  function dims(el) {
+    if (!el) return null;
+    if (el.tagName === 'VIDEO') return el.readyState >= 2 && el.videoWidth ? [el.videoWidth, el.videoHeight] : null;
+    if (el.tagName === 'CANVAS') return el.width && el.height ? [el.width, el.height] : null;
+    if (el.tagName === 'IMG') return el.naturalWidth ? [el.naturalWidth, el.naturalHeight] : null;
+    return null;
+  }
+  function contain(el, bg) {
+    cx.fillStyle = bg; cx.fillRect(0, 0, cv.width, cv.height);
+    const d = dims(el); if (!d) return false;
+    const k = Math.min(cv.width / d[0], cv.height / d[1]);
+    try { cx.drawImage(el, (cv.width - d[0] * k) / 2, (cv.height - d[1] * k) / 2, d[0] * k, d[1] * k); return true; } catch (e) { return false; }
+  }
+  function hostName() {
+    if (host()) return (typeof user !== 'undefined' && user && user.name) || 'Host';
+    try { const id = findHostPeerId(); return (id && peerMeta[id] && peerMeta[id].name) || 'Host'; } catch (e) { return 'Host'; }
+  }
+  function draw() {
+    let label = 'Live class', ok = false;
+    try {
+      if (typeof whiteboardOpen !== 'undefined' && whiteboardOpen) { ok = contain(boardCanvas(), '#ffffff'); label = 'Whiteboard'; }
+      else if (typeof isSharedFileOpen === 'function' && isSharedFileOpen()) { ok = contain(document.querySelector('#fileViewContent canvas') || document.querySelector('#fileViewContent img'), '#0f172a'); label = 'Shared file'; }
+      if (!ok) {
+        const lv = $('localVideo'), fv = $('focusVideo'); let src = null;
+        if (host()) src = (typeof camOn !== 'undefined' && camOn) ? lv : null; else src = fv && !fv.classList.contains('hidden') ? fv : null;
+        if (src && src.srcObject) { ok = contain(src, '#000'); label = hostName(); }
+      }
+    } catch (e) {}
+    if (!ok) {                                                   // nothing to show: a clear status card, so the pop-out is never blank
+      const g = cx.createRadialGradient(320, 150, 20, 320, 180, 360); g.addColorStop(0, '#12274a'); g.addColorStop(1, '#070d1a');
+      cx.fillStyle = g; cx.fillRect(0, 0, 640, 360);
+      cx.strokeStyle = '#34d399'; cx.lineWidth = 6; cx.beginPath(); cx.arc(320, 150, 62, 0, Math.PI * 2); cx.stroke();
+      cx.fillStyle = '#d1fae5'; cx.font = '800 54px ui-monospace,Menlo,Consolas,monospace'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(letters(hostName()), 320, 152);
+      cx.fillStyle = '#e2e8f0'; cx.font = '700 22px system-ui,sans-serif'; cx.fillText(hostName(), 320, 250);
+    }
+    cx.fillStyle = 'rgba(0,0,0,.6)'; cx.fillRect(0, 0, 640, 34);
+    cx.fillStyle = '#fff'; cx.font = '600 15px system-ui,sans-serif'; cx.textAlign = 'left'; cx.textBaseline = 'middle';
+    cx.fillText('● NOA live class · ' + label, 12, 17);
+    const mic = (typeof micOn !== 'undefined') ? micOn : true, cam = (typeof camOn !== 'undefined') ? camOn : true;
+    cx.textAlign = 'right'; cx.fillStyle = mic ? '#34d399' : '#f87171'; cx.fillText(mic ? 'Mic on' : 'Mic off', 628 - 90, 17); cx.fillStyle = cam ? '#34d399' : '#f87171'; cx.fillText(cam ? 'Cam on' : 'Cam off', 628, 17);
+  }
+  function ensureStream() {
+    if (started) return;
+    started = true; document.body.appendChild(pv);
+    try { pv.srcObject = cv.captureStream(8); } catch (e) { started = false; return; }
+    pv.play().catch(() => {});
+    timer = setInterval(() => { if (live() || document.pictureInPictureElement) { try { draw(); } catch (e) {} } }, 125);
+    draw();
+  }
+  async function enter(manual) {
+    try {
+      ensureStream(); draw();
+      if (document.pictureInPictureElement) return true;
+      try { await pv.play(); } catch (e) {}
+      if (pv.requestPictureInPicture && document.pictureInPictureEnabled !== false) { await pv.requestPictureInPicture(); return true; }
+      if (pv.webkitSetPresentationMode) { pv.webkitSetPresentationMode('picture-in-picture'); return true; }     // iPhone / iPad Safari
+      if (manual) hint('This browser cannot show a pop-out window.', 5000);
+    } catch (e) { if (manual) hint('Could not open the pop-out window. Tap "Pop-out window" again.', 5000); console.warn('[pip]', e && e.message); }
+    return false;
+  }
+  async function exit() { try { if (document.pictureInPictureElement) await document.exitPictureInPicture(); else if (pv.webkitPresentationMode === 'picture-in-picture') pv.webkitSetPresentationMode('inline'); } catch (e) {} }
+  // the page's own hooks (minimise / switch app / switch tab) now always use the pop-out, not only when the camera is on
+  window.tryEnterClassPiP = function () { return enter(false); };
+  window.tryExitClassPiP = exit;
+  document.addEventListener('visibilitychange', () => { if (document.hidden && live()) enter(false); });
+  window.addEventListener('pagehide', () => { if (live()) enter(false); });
+
+  // mute / camera buttons shown by the browser on the pop-out window (appear when the pop-out is tapped)
+  const ms = navigator.mediaSession;
+  if (ms && ms.setActionHandler) {
+    const set = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) { /* not supported here */ } };
+    set('togglemicrophone', () => { try { toggleMic(); } catch (e) {} sync(); });
+    set('togglecamera', () => { try { toggleCamera(); } catch (e) {} sync(); });
+    set('enterpictureinpicture', () => enter(false));
+    set('hangup', () => { /* deliberately does nothing: ending a class must be done with the End button */ });
+  }
+  function sync() {
+    try {
+      if (!ms) return;
+      if (live()) { ms.metadata = new MediaMetadata({ title: 'NOA live class', artist: hostName(), album: 'Tap to return' }); ms.playbackState = 'playing'; }
+      if (ms.setMicrophoneActive) ms.setMicrophoneActive(typeof micOn === 'undefined' ? true : !!micOn);
+      if (ms.setCameraActive) ms.setCameraActive(typeof camOn === 'undefined' ? true : !!camOn);
+    } catch (e) {}
+  }
+  setInterval(() => { if (live()) { sync(); ensureStream(); } }, 1000);
+  window.ClassPip = { enter, exit, draw, sync, video: pv, canvas: cv };
 })();
 </script>
 
